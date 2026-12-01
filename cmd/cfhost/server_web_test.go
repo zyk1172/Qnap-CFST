@@ -13,6 +13,8 @@ func TestWebAssetsEmbedded(t *testing.T) {
 		"web/index.html",
 		"web/css/theme.css",
 		"web/css/app.css",
+		"web/css/motion.css",
+		"web/js/motion.js",
 		"web/js/core.js",
 		"web/js/dashboard-domains.js",
 		"web/js/candidates-ops-logs.js",
@@ -49,6 +51,8 @@ func TestRoutesServeWebUI(t *testing.T) {
 	}{
 		{"/", "text/html", "CFHOST"},
 		{"/css/theme.css", "text/css", "--primary: #8d51f9"},
+		{"/css/motion.css", "text/css", "@keyframes panel-arrive"},
+		{"/js/motion.js", "javascript", "function createRipple"},
 		{"/js/core.js", "javascript", "PAGE_META"},
 		{"/js/guide.js", "javascript", "renderGuide"},
 		{"/assets/cfhost-logo.svg", "image/svg+xml", "<svg"},
@@ -129,7 +133,7 @@ func TestDashboardPollingDoesNotRestartCounterAnimation(t *testing.T) {
 	if !strings.Contains(coreJS, "store.renderSignature = pageRefreshSignature()") {
 		t.Fatal("rendered page signature must be recorded")
 	}
-	if !strings.Contains(eventsJS, "renderPage(false, true)") {
+	if !strings.Contains(eventsJS, "renderPage(true)") {
 		t.Fatal("initial page load should retain dashboard counter animation")
 	}
 }
@@ -415,8 +419,8 @@ func TestDomainTableIsCompactExpandableAndNonScrolling(t *testing.T) {
 	}
 	if !strings.Contains(cssText, `grid-template-areas:
       "host host"
-      "meta actions"
-      "ip status";`) {
+      "meta ip"
+      "status actions";`) {
 		t.Fatal("mobile domain rows must switch to a compact grid")
 	}
 }
@@ -434,7 +438,7 @@ func TestDomainTrackerFilterSortAndRuntimeDetails(t *testing.T) {
 	interactionsJS := string(interactions)
 
 	for _, want := range []string{
-		`data-domain-filter="tracker"`,
+		`['tracker', 'Tracker']`,
 		`store.domainFilter === 'tracker' && (domain.mode !== 'tracker' || domain.class === 'follow')`,
 		`Number(b.domain.mode === 'tracker' && b.domain.class !== 'follow') - Number(a.domain.mode === 'tracker' && a.domain.class !== 'follow')`,
 		`Transmission 状态`,
@@ -460,7 +464,7 @@ func TestDomainTrackerFilterSortAndRuntimeDetails(t *testing.T) {
 			t.Fatalf("Tracker expanded detail must stay concise; obsolete field remains: %q", removed)
 		}
 	}
-	if !strings.Contains(eventsJS, "if (opening && domain.mode === 'tracker' && domain.class !== 'follow') await loadTrackerRuntime(domain)") {
+	if !strings.Contains(eventsJS, "opening && domain.mode === 'tracker' && domain.class !== 'follow' ? loadTrackerRuntime(domain) : null") {
 		t.Fatal("Tracker runtime must load lazily when a Tracker row is expanded")
 	}
 	if !strings.Contains(interactionsJS, "/api/tracker-runtime?host=") {
@@ -484,7 +488,7 @@ func TestDomainFollowStrategyUI(t *testing.T) {
 	eventsJS := string(events)
 
 	for _, want := range []string{
-		`<label>跟随域名</label><select name="follow"`,
+		`<label for="domain-follow">跟随域名</label><select id="domain-follow" name="follow"`,
 		`value="follow"`,
 		`follow.disabled = !active`,
 		`follow.required = active`,

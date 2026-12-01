@@ -298,7 +298,7 @@ function routeChanged() {
   if (!sameGuide) renderPage(true)
   if (page === 'guide' && focusGuideSection()) return
   $('#page-host')?.focus({ preventScroll: true })
-  window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' })
 }
 
 function renderNavigation() {
@@ -319,7 +319,12 @@ function renderNavigation() {
 }
 
 function updateNavigation() {
-  $$('.nav-item').forEach(element => element.classList.toggle('is-active', element.dataset.nav === store.page))
+  $$('.nav-item').forEach(element => {
+    const active = element.dataset.nav === store.page
+    element.classList.toggle('is-active', active)
+    if (active) element.setAttribute('aria-current', 'page')
+    else element.removeAttribute('aria-current')
+  })
   const meta = PAGE_META[store.page]
   $('#page-title').textContent = meta.title
   $('#page-eyebrow').textContent = meta.eyebrow
@@ -398,7 +403,9 @@ function updateShellStatus() {
   const sideDot = $('#sidebar-status-dot')
   sideDot.className = `status-dot ${statusClass}`
   const top = $('#topbar-service')
-  top.innerHTML = `<span class="status-dot ${statusClass}"></span><span>${esc(text)}</span>`
+  const dot = top.firstElementChild
+  if (dot.className !== `status-dot ${statusClass}`) dot.className = `status-dot ${statusClass}`
+  if (top.lastElementChild.textContent !== text) top.lastElementChild.textContent = text
   $('#job-progress').classList.toggle('is-active', running)
   const badge = $('#domain-nav-badge')
   if (badge) badge.textContent = String((store.config?.domains || []).filter(domain => domain.enabled).length)
@@ -418,9 +425,31 @@ function pageHeader(title, description, actions = '') {
         <h1>${esc(title)}</h1>
         <p>${esc(description)}</p>
       </div>
-      <div class="page-actions">${actions}</div>
+      ${actions.trim() ? `<div class="page-actions">${actions}</div>` : ''}
     </div>
   `
+}
+
+function segmentedControl(label, attribute, value, options) {
+  const index = Math.max(0, options.findIndex(([id]) => id === value))
+  return `
+    <div class="segmented" role="group" aria-label="${esc(label)}" style="--segment-count:${options.length};--segment-index:${index}">
+      <span class="segment-indicator" aria-hidden="true"></span>
+      ${options.map(([id, text], position) => `
+        <button type="button" data-${attribute}="${esc(id)}" class="${position === index ? 'is-active' : ''}" aria-pressed="${position === index}">${esc(text)}</button>
+      `).join('')}
+    </div>
+  `
+}
+
+function selectSegment(button) {
+  const group = button.closest('.segmented')
+  Array.from(group.querySelectorAll('button')).forEach((item, index) => {
+    const active = item === button
+    item.classList.toggle('is-active', active)
+    item.setAttribute('aria-pressed', String(active))
+    if (active) group.style.setProperty('--segment-index', index)
+  })
 }
 
 function renderPage(animate = true, animateDashboardNumbers = animate) {

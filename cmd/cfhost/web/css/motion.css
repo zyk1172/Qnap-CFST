@@ -1,0 +1,147 @@
+/* Route entry is explicit, so polling updates don't replay it. */
+.page-route.is-entering > :is(.page-header, .card, .alert, .log-shell, .toolbar),
+.page-route.is-entering > .grid > :is(.card, .action-tile),
+.page-route.is-entering .guide-toc,
+.page-route.is-entering .guide-chapter:first-child,
+.page-route.is-entering .settings-nav,
+.page-route.is-entering .settings-section:first-child {
+  animation: panel-arrive var(--motion-page) var(--ease-spring) backwards;
+  animation-delay: calc(var(--reveal-step, 0) * 36ms);
+}
+.page-route.is-entering > :not(.page-header) { --reveal-step: 1; }
+.page-route.is-entering > .grid > :nth-child(1) { --reveal-step: 2; }
+.page-route.is-entering > .grid > :nth-child(2) { --reveal-step: 3; }
+.page-route.is-entering > .grid > :nth-child(3) { --reveal-step: 4; }
+.page-route.is-entering > .grid > :nth-child(4) { --reveal-step: 5; }
+.page-route.is-entering > .grid.section > * { --reveal-step: 4; }
+.page-route.is-entering > .grid.section > :nth-child(2) { --reveal-step: 5; }
+@keyframes panel-arrive {
+  from { opacity: 0; translate: 0 24px; scale: .975; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+/* All actionable controls share the press feedback. Translation on the icon
+   stays independent of the press scale and of the layout box. */
+:where(button:not(.sidebar-scrim), a.btn, .guide-toc a) {
+  --press-scale: .93;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition: scale var(--motion-press) var(--ease-spring);
+}
+:is(.btn, .action-tile, .icon-button, .nav-item, .search-trigger, .segmented button,
+    .settings-nav button, .theme-option, .command-item) {
+  transition: scale var(--motion-press) var(--ease-spring), color 160ms ease,
+    background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+:is(.action-tile, .brand-link, .nav-item, .command-item, .search-trigger, .domain-expand-button, .guide-toc a) { --press-scale: .97; }
+:where(button:not(.sidebar-scrim), a.btn, .guide-toc a):not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
+  scale: var(--press-scale);
+  transition-timing-function: var(--ease-exit);
+  transition-duration: 90ms;
+}
+.control-ripple {
+  position: absolute;
+  z-index: 2;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  translate: -50% -50%;
+  animation: control-ripple 520ms var(--ease-standard) both;
+}
+@keyframes control-ripple {
+  from { opacity: .25; scale: .06; }
+  45% { opacity: .12; }
+  to { opacity: 0; scale: 1; }
+}
+
+.btn:not(.secondary, .tonal, .danger, :disabled)::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(102deg, transparent 18%, rgba(255,255,255,.32) 48%, transparent 78%);
+  content: "";
+  pointer-events: none;
+  translate: -115% 0;
+}
+.btn:focus-visible::after { animation: control-shimmer 640ms var(--ease-standard) both; }
+@keyframes control-shimmer { to { translate: 115% 0; } }
+
+.action-tile::before {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 20% 0%, rgba(var(--primary-rgb), .26), transparent 72%);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  scale: .8;
+  transform-origin: top left;
+  transition: opacity 180ms ease, scale 340ms var(--ease-spring);
+}
+.action-tile.danger::before { background: radial-gradient(ellipse at 20% 0%, rgba(var(--danger-rgb), .22), transparent 72%); }
+.action-tile > :not(.control-ripple) { position: relative; }
+.action-tile:focus-visible::before { opacity: 1; scale: 1; }
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.brand-link, .search-trigger, .icon-button, .btn, .nav-item, .action-tile, .command-item, .theme-option, .settings-nav button) svg,
+  .brand-mark { transition: transform 260ms var(--ease-spring); }
+  :is(.btn, .icon-button, .search-trigger):not(:disabled, [aria-busy="true"]):hover svg { transform: scale(1.12); }
+  :is(.nav-item, .command-item, .settings-nav button):hover svg { transform: translateX(4px); }
+  .brand-link:hover .brand-mark { transform: rotate(-12deg) scale(1.12); }
+  .btn:hover::after { animation: control-shimmer 640ms var(--ease-standard) both; }
+  .action-tile { transition: scale var(--motion-press) var(--ease-spring), translate 260ms var(--ease-spring), border-color 180ms ease, box-shadow 180ms ease; }
+  .action-tile:hover { translate: 0 -4px; border-color: rgba(var(--primary-rgb), .42); box-shadow: 0 9px 22px rgba(var(--primary-rgb), .13); }
+  .action-tile.danger:hover { border-color: rgba(var(--danger-rgb), .42); box-shadow: 0 9px 22px rgba(var(--danger-rgb), .12); }
+  .action-tile:hover::before { opacity: 1; scale: 1; }
+  :is(.action-tile[data-op="run"], .btn[data-job="run"], .btn[data-action="add-domain"]):hover svg { transform: translateY(-4px) scale(1.2); }
+  :is(.action-tile[data-op="optimize"], .btn[data-job="optimize"]):hover svg { transform: rotate(18deg) scale(1.18); }
+  :is(.action-tile[data-op="repair"], .btn[data-job="repair"], .icon-button.maintain):not(:disabled):hover svg { transform: rotate(-24deg) scale(1.12); }
+  .action-tile[data-op="apply"]:hover svg { transform: translateY(4px) scale(1.1); }
+  .btn[data-action="copy-logs"]:hover svg { transform: translate(3px, -3px); }
+  :is(.action-tile[data-op="sync"], .action-tile[data-nav], .icon-button[data-action="open-appearance"], .theme-option):hover svg { transform: rotate(28deg); }
+  .theme-option:hover .theme-check svg { transform: none; }
+  .icon-button.edit:hover svg { transform: translate(2px, -2px) rotate(-12deg); }
+  :is(.action-tile.danger, .icon-button.delete):hover svg { transform: rotate(-16deg); }
+}
+
+[data-action="refresh"][aria-busy="true"] svg { animation: refresh-spin .9s linear infinite; }
+@keyframes refresh-spin { to { transform: rotate(1turn); } }
+
+.log-pause-icon svg { animation: icon-swap 300ms var(--ease-spring); }
+@keyframes icon-swap { from { opacity: 0; scale: .6; rotate: -18deg; } }
+
+.switch input:checked:active + span::after { transform: translateX(18px) scaleX(1.16); }
+.switch input:active:not(:checked) + span::after { transform: translateX(2px) scaleX(1.16); }
+
+.domain-expand-button.is-toggling .domain-expand-chevron { animation: chevron-turn 270ms var(--ease-spring); }
+.domain-expand-button[aria-expanded="true"] { --chevron-start: -90deg; }
+@keyframes chevron-turn { from { rotate: var(--chevron-start, 90deg); } to { rotate: 0deg; } }
+.domain-detail-panel.is-revealing { animation: detail-arrive 340ms var(--ease-spring); transform-origin: top; }
+@keyframes detail-arrive {
+  from { opacity: 0; translate: 0 -12px; scale: 1 .96; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+.metric-bars { display: grid; gap: 5px; }
+.metric-bar i { transform-origin: left; }
+.is-entering .metric-bar i, .is-sorting .metric-bar i { animation: metric-grow 550ms var(--ease-spring) backwards; }
+.is-entering .metric-bar.speed i, .is-sorting .metric-bar.speed i { animation-delay: 55ms; }
+@keyframes metric-grow { from { scale: .03 1; } to { scale: 1 1; } }
+
+.toast.success.is-visible .toast-icon { animation: toast-confirm 450ms var(--ease-spring); }
+@keyframes toast-confirm {
+  from { scale: .5; rotate: -18deg; }
+  to { scale: 1; rotate: 0deg; }
+}
+.toast.error.is-visible .toast-icon { animation: toast-shake 400ms var(--ease-standard); }
+@keyframes toast-shake {
+  30% { translate: -5px 0; }
+  55% { translate: 4px 0; }
+  75% { translate: -2px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(button, a):active, .action-tile:hover { scale: 1 !important; translate: none !important; }
+  :is(button:not(.domain-expand-button), a):hover svg, .brand-link:hover .brand-mark { transform: none !important; }
+  .control-ripple { display: none; }
+}

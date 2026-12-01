@@ -10,7 +10,7 @@ function renderAppearance() {
   root.innerHTML = `
     <div class="popover-title">外观</div>
     ${options.map(([id, label, iconName]) => `
-      <button class="theme-option ${mode === id ? 'is-active' : ''}" data-theme-choice="${id}">
+      <button class="theme-option ${mode === id ? 'is-active' : ''}" data-theme-choice="${id}" aria-pressed="${mode === id}">
         ${icon(iconName)}<span>${label}</span><span class="theme-check">${icon('check')}</span>
       </button>
     `).join('')}
@@ -24,16 +24,26 @@ function setTheme(mode) {
   const resolved = mode === 'system' ? (dark ? 'dark' : 'light') : mode
   document.documentElement.dataset.theme = resolved
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'light' ? '#F4F5FA' : resolved === 'glass' ? '#0B1322' : '#0E1116')
-  renderAppearance()
+  $$('[data-theme-choice]').forEach(button => {
+    const active = button.dataset.themeChoice === mode
+    button.classList.toggle('is-active', active)
+    button.setAttribute('aria-pressed', String(active))
+  })
 }
 
 function openAppearance() {
-  renderAppearance()
-  $('#appearance-popover').classList.toggle('is-open')
+  const open = $('#appearance-popover').classList.toggle('is-open')
+  if (open) closeSidebar()
+  $$('[data-action="open-appearance"]').forEach(button => button.setAttribute('aria-expanded', String(open)))
+  if (open) $('#appearance-popover .is-active')?.focus({ preventScroll: true })
 }
 
 function closeAppearance() {
-  $('#appearance-popover')?.classList.remove('is-open')
+  const popover = $('#appearance-popover')
+  if (!popover?.classList.contains('is-open')) return
+  if (popover.contains(document.activeElement)) $('.popover-anchor button')?.focus({ preventScroll: true })
+  popover.classList.remove('is-open')
+  $$('[data-action="open-appearance"]').forEach(button => button.setAttribute('aria-expanded', 'false'))
 }
 
 function renderCommands(query = '') {
@@ -84,22 +94,42 @@ function renderCommands(query = '') {
   `).join('') : emptyState('没有匹配结果')
 }
 
+const overlayOpeners = new WeakMap()
+
+function setOverlayOpen(overlay, open, initialFocus) {
+  const app = $('#app')
+  if (open) {
+    if (!overlay.classList.contains('is-open')) overlayOpeners.set(overlay, document.activeElement)
+    overlay.inert = false
+    overlay.setAttribute('aria-hidden', 'false')
+    overlay.classList.add('is-open')
+    initialFocus.focus({ preventScroll: true })
+    app.inert = true
+  } else {
+    app.inert = false
+    const opener = overlayOpeners.get(overlay)
+    if (overlay.contains(document.activeElement)) {
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus({ preventScroll: true })
+      else $('#page-host').focus({ preventScroll: true })
+    }
+    overlayOpeners.delete(overlay)
+    overlay.inert = true
+    overlay.setAttribute('aria-hidden', 'true')
+    overlay.classList.remove('is-open')
+  }
+}
+
 function openCommand() {
   closeAppearance()
-  const overlay = $('#command-overlay')
-  overlay.classList.add('is-open')
-  overlay.setAttribute('aria-hidden', 'false')
   const input = $('#command-input')
   input.value = ''
   store.commandIndex = 0
   renderCommands()
-  setTimeout(() => input.focus(), 40)
+  setOverlayOpen($('#command-overlay'), true, input)
 }
 
 function closeCommand() {
-  const overlay = $('#command-overlay')
-  overlay.classList.remove('is-open')
-  overlay.setAttribute('aria-hidden', 'true')
+  setOverlayOpen($('#command-overlay'), false)
 }
 
 function executeCommand(index) {
@@ -112,7 +142,7 @@ function executeCommand(index) {
 function modalTemplate(title, description, body, actions) {
   return `
     <div class="modal-head">
-      <div class="modal-head-copy"><h2>${esc(title)}</h2>${description ? `<p>${esc(description)}</p>` : ''}</div>
+      <div class="modal-head-copy"><h2 id="modal-title">${esc(title)}</h2>${description ? `<p>${esc(description)}</p>` : ''}</div>
       <button class="icon-button" data-action="close-modal" aria-label="关闭">${icon('close')}</button>
     </div>
     <div class="modal-body">${body}</div>
@@ -121,17 +151,15 @@ function modalTemplate(title, description, body, actions) {
 }
 
 function openModal(html) {
-  $('#modal-panel').innerHTML = html
-  const overlay = $('#modal-overlay')
-  overlay.classList.add('is-open')
-  overlay.setAttribute('aria-hidden', 'false')
-  hydrateIcons($('#modal-panel'))
+  closeAppearance()
+  const panel = $('#modal-panel')
+  panel.innerHTML = html
+  hydrateIcons(panel)
+  setOverlayOpen($('#modal-overlay'), true, panel.querySelector('#domain-form input[name="host"]') || panel)
 }
 
 function closeModal(result = false) {
-  const overlay = $('#modal-overlay')
-  overlay.classList.remove('is-open')
-  overlay.setAttribute('aria-hidden', 'true')
+  setOverlayOpen($('#modal-overlay'), false)
   const resolver = store.modalResolver
   store.modalResolver = null
   if (resolver) resolver(result)
@@ -142,8 +170,8 @@ function confirmAction(title, description, confirmText = '确认', danger = fals
     store.modalResolver = resolve
     openModal(modalTemplate(
       title,
-      description,
-      `<div class="alert info">${icon('info')}<div><strong>请确认操作</strong><span>${esc(description)}</span></div></div>`,
+      '',
+      `<div class="alert ${danger ? 'warning' : 'info'}">${icon(danger ? 'warning' : 'info')}<span>${esc(description)}</span></div>`,
       `<button class="btn secondary" data-action="close-modal">取消</button><button class="btn ${danger ? 'danger' : ''}" data-action="confirm-modal">${esc(confirmText)}</button>`,
     ))
   })
@@ -178,21 +206,21 @@ function openDomainEditor(index = null) {
   const headerRefs = (probe.headers || []).map(item => `${item.name}=${item.valueRef}`).join('\n')
   const body = `
     <form id="domain-form" class="form-grid">
-      <div class="field span-2"><label>域名</label><input name="host" required value="${esc(current.host)}" placeholder="tracker.example.com"></div>
-      <div class="field ${current.class === 'follow' ? '' : 'is-disabled'}"><label>跟随域名</label><select name="follow" ${current.class === 'follow' ? 'required' : 'disabled'}><option value="">请选择已有域名</option>${followOptions}</select><span class="hint">仅 follow 策略生效；前三种策略下此项不会参与映射选择。</span></div>
-      <div class="field"><label>路径</label><input name="endpoint" value="${esc(current.endpoint || '/')}" placeholder="/"></div>
-      <div class="field"><label>策略类别</label><select name="class"><option value="latency" ${current.class === 'latency' || !current.class ? 'selected' : ''}>latency · 延迟优先（验证域名）</option><option value="bandwidth" ${current.class === 'bandwidth' ? 'selected' : ''}>bandwidth · 带宽优先（验证域名）</option><option value="normal" ${current.class === 'normal' ? 'selected' : ''}>normal · 普通（不验证域名）</option><option value="follow" ${current.class === 'follow' ? 'selected' : ''}>follow · 跟随已有域名（共享当前 IP）</option></select></div>
-      <div class="field"><label>验证类型</label><select name="mode"><option value="http" ${current.mode === 'http' ? 'selected' : ''}>HTTP</option><option value="tracker" ${current.mode === 'tracker' ? 'selected' : ''}>Tracker</option></select></div>
+      <div class="field span-2"><label for="domain-host">域名</label><input id="domain-host" type="text" name="host" required value="${esc(current.host)}" placeholder="tracker.example.com"></div>
+      <div class="field ${current.class === 'follow' ? '' : 'is-disabled'}"><label for="domain-follow">跟随域名</label><select id="domain-follow" name="follow" ${current.class === 'follow' ? 'required' : 'disabled'}><option value="">请选择已有域名</option>${followOptions}</select><span class="hint">仅 follow 策略生效；前三种策略下此项不会参与映射选择。</span></div>
+      <div class="field"><label for="domain-endpoint">路径</label><input id="domain-endpoint" type="text" name="endpoint" value="${esc(current.endpoint || '/')}" placeholder="/"></div>
+      <div class="field"><label for="domain-class">策略类别</label><select id="domain-class" name="class"><option value="latency" ${current.class === 'latency' || !current.class ? 'selected' : ''}>latency · 延迟优先（验证域名）</option><option value="bandwidth" ${current.class === 'bandwidth' ? 'selected' : ''}>bandwidth · 带宽优先（验证域名）</option><option value="normal" ${current.class === 'normal' ? 'selected' : ''}>normal · 普通（不验证域名）</option><option value="follow" ${current.class === 'follow' ? 'selected' : ''}>follow · 跟随已有域名（共享当前 IP）</option></select></div>
+      <div class="field"><label for="domain-mode">验证类型</label><select id="domain-mode" name="mode"><option value="http" ${current.mode === 'http' ? 'selected' : ''}>HTTP</option><option value="tracker" ${current.mode === 'tracker' ? 'selected' : ''}>Tracker</option></select></div>
       <div class="field span-2">
-        <div class="switch-row"><div class="switch-copy"><strong>启用域名</strong><small>关闭后不会参与 Repair 或 Optimize。</small></div><label class="switch"><input name="enabled" type="checkbox" ${current.enabled ? 'checked' : ''}><span></span></label></div>
+        <label class="switch-row"><span class="switch-copy"><strong>启用域名</strong><small>关闭后不会参与 Repair 或 Optimize。</small></span><span class="switch"><input name="enabled" aria-label="启用域名" type="checkbox" ${current.enabled ? 'checked' : ''}><span></span></span></label>
       </div>
       ${sampleBlock}
-      <div class="field span-2"><label class="switch-row"><span>自定义 HTTP 验证</span><input name="customProbe" type="checkbox" ${current.httpProbe ? 'checked' : ''}></label><span class="hint">仅 latency / bandwidth HTTP 域名生效。选择只读 API 路径；POST 可能被重复请求。</span></div>
-      <div class="field"><label>请求方法</label><select name="probeMethod"><option value="GET" ${(probe.method || 'GET') === 'GET' ? 'selected' : ''}>GET</option><option value="POST" ${probe.method === 'POST' ? 'selected' : ''}>POST</option></select></div>
-      <div class="field"><label>正文类型</label><select name="probeContentType"><option value="">无</option><option value="application/json" ${probe.contentType === 'application/json' ? 'selected' : ''}>application/json</option><option value="text/plain" ${probe.contentType === 'text/plain' ? 'selected' : ''}>text/plain</option><option value="application/x-www-form-urlencoded" ${probe.contentType === 'application/x-www-form-urlencoded' ? 'selected' : ''}>application/x-www-form-urlencoded</option></select></div>
-      <div class="field span-2"><label>自定义请求头引用（每行一个）</label><textarea name="probeHeaders" rows="3" placeholder="x-api-key=env:CFHOST_PROBE_MTEAM_KEY&#10;Authorization=file:api-auth">${esc(headerRefs)}</textarea><span class="hint">只填写引用，不输入密钥。环境变量需以 CFHOST_PROBE_ 开头；file:名称读取 /run/secrets/cfhost/当前域名/ 下的文件；环境变量需有对应的 _HOST 变量绑定当前域名。</span></div>
-      <div class="field span-2"><label>POST 正文引用（可选）</label><input name="probeBodyRef" value="${esc(probe.bodyRef || '')}" placeholder="file:api-probe-body"><span class="hint">正文也通过环境变量或只读文件提供；勿在配置中放入密钥。自定义路径不接受查询参数。</span></div>
-      <div class="field span-2"><label>响应正文匹配正则（可选）</label><input name="probeBodyRegex" value="${esc(probe.bodyRegex || '')}" placeholder="例如：code.*0"><span class="hint">默认检查 2xx 状态；若业务错误也返回 200，请填写成功响应的正则。跨域及降级跳转会被阻止。</span></div>
+      <div class="field span-2"><label class="switch-row"><span class="switch-copy"><strong>自定义 HTTP 验证</strong><small>仅 latency / bandwidth HTTP 域名生效。选择只读 API 路径；POST 可能被重复请求。</small></span><span class="switch"><input name="customProbe" aria-label="自定义 HTTP 验证" type="checkbox" ${current.httpProbe ? 'checked' : ''}><span></span></span></label></div>
+      <div class="field"><label for="domain-probeMethod">请求方法</label><select id="domain-probeMethod" name="probeMethod"><option value="GET" ${(probe.method || 'GET') === 'GET' ? 'selected' : ''}>GET</option><option value="POST" ${probe.method === 'POST' ? 'selected' : ''}>POST</option></select></div>
+      <div class="field"><label for="domain-probeContentType">正文类型</label><select id="domain-probeContentType" name="probeContentType"><option value="">无</option><option value="application/json" ${probe.contentType === 'application/json' ? 'selected' : ''}>application/json</option><option value="text/plain" ${probe.contentType === 'text/plain' ? 'selected' : ''}>text/plain</option><option value="application/x-www-form-urlencoded" ${probe.contentType === 'application/x-www-form-urlencoded' ? 'selected' : ''}>application/x-www-form-urlencoded</option></select></div>
+      <div class="field span-2"><label for="domain-probeHeaders">自定义请求头引用（每行一个）</label><textarea id="domain-probeHeaders" name="probeHeaders" rows="3" placeholder="x-api-key=env:CFHOST_PROBE_MTEAM_KEY&#10;Authorization=file:api-auth">${esc(headerRefs)}</textarea><span class="hint">只填写引用，不输入密钥。环境变量需以 CFHOST_PROBE_ 开头；file:名称读取 /run/secrets/cfhost/当前域名/ 下的文件；环境变量需有对应的 _HOST 变量绑定当前域名。</span></div>
+      <div class="field span-2"><label for="domain-probeBodyRef">POST 正文引用（可选）</label><input id="domain-probeBodyRef" type="text" name="probeBodyRef" value="${esc(probe.bodyRef || '')}" placeholder="file:api-probe-body"><span class="hint">正文也通过环境变量或只读文件提供；勿在配置中放入密钥。自定义路径不接受查询参数。</span></div>
+      <div class="field span-2"><label for="domain-probeBodyRegex">响应正文匹配正则（可选）</label><input id="domain-probeBodyRegex" type="text" name="probeBodyRegex" value="${esc(probe.bodyRegex || '')}" placeholder="例如：code.*0"><span class="hint">默认检查 2xx 状态；若业务错误也返回 200，请填写成功响应的正则。跨域及降级跳转会被阻止。</span></div>
     </form>
   `
   openModal(modalTemplate(
@@ -201,10 +229,7 @@ function openDomainEditor(index = null) {
     body,
     `<button class="btn secondary" data-action="close-modal">取消</button><button class="btn" data-save-domain="${index === null ? 'new' : index}">${icon('check')}保存</button>`,
   ))
-  setTimeout(() => {
-    syncDomainFollowSelector()
-    $('#domain-form input[name="host"]')?.focus()
-  }, 40)
+  syncDomainFollowSelector()
 }
 
 async function saveDomain(indexToken) {
@@ -489,10 +514,17 @@ function toast(title, message = '', type = '') {
 
 function openSidebar() {
   document.documentElement.classList.add('sidebar-open')
+  $('[data-action="open-sidebar"]')?.setAttribute('aria-expanded', 'true')
+  $('.nav-item.is-active')?.focus({ preventScroll: true })
 }
 
 function closeSidebar() {
-  document.documentElement.classList.remove('sidebar-open')
+  const root = document.documentElement
+  if (!root.classList.contains('sidebar-open')) return
+  const trigger = $('[data-action="open-sidebar"]')
+  if ($('#sidebar').contains(document.activeElement)) trigger?.focus({ preventScroll: true })
+  root.classList.remove('sidebar-open')
+  trigger?.setAttribute('aria-expanded', 'false')
 }
 
 function updateSettingsNav() {
@@ -505,21 +537,6 @@ function updateSettingsNav() {
   }
   $$('[data-settings-nav]').forEach(button => button.classList.toggle('is-active', button.dataset.settingsNav === best))
 }
-
-function createRipple(event) {
-  const button = event.target.closest('.btn, .quick-action')
-  if (!button) return
-  const rect = button.getBoundingClientRect()
-  const size = Math.max(rect.width, rect.height)
-  const span = document.createElement('span')
-  span.className = 'ripple'
-  span.style.width = span.style.height = `${size}px`
-  span.style.left = `${event.clientX - rect.left}px`
-  span.style.top = `${event.clientY - rect.top}px`
-  button.appendChild(span)
-  setTimeout(() => span.remove(), 480)
-}
-
 
 async function discoverTrackerSamplesNow() {
   if (store.dirty) {

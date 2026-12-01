@@ -18,8 +18,9 @@
       document.documentElement.dataset.theme = mode === 'system' ? (dark ? 'dark' : 'light') : mode
     })()
   </script>
-  <link rel="stylesheet" href="/css/theme.css?v=safety-2">
-  <link rel="stylesheet" href="/css/app.css?v=safety-2">
+  <link rel="stylesheet" href="/css/theme.css?v=motion-1">
+  <link rel="stylesheet" href="/css/app.css?v=motion-1">
+  <link rel="stylesheet" href="/css/motion.css?v=motion-1">
 </head>
 <body>
   <div id="boot-screen" class="boot-screen">
@@ -46,7 +47,7 @@
             <span id="sidebar-progress-track" class="sidebar-progress-track" aria-hidden="true"><i id="sidebar-progress-fill"></i></span>
           </span>
         </div>
-        <button class="icon-button" data-action="open-appearance" aria-label="外观设置"><span data-icon="palette"></span></button>
+        <button class="icon-button" data-action="open-appearance" aria-label="外观设置" aria-controls="appearance-popover" aria-expanded="false"><span data-icon="palette"></span></button>
       </div>
     </aside>
 
@@ -55,7 +56,7 @@
     <div class="workspace">
       <header id="topbar" class="topbar">
         <div class="topbar-inner">
-          <button class="icon-button mobile-menu" data-action="open-sidebar" aria-label="打开导航"><span data-icon="menu"></span></button>
+          <button class="icon-button mobile-menu" data-action="open-sidebar" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false"><span data-icon="menu"></span></button>
           <div class="page-context">
             <span id="page-eyebrow" class="page-eyebrow">CFHost</span>
             <strong id="page-title">概览</strong>
@@ -66,8 +67,8 @@
           </button>
           <button class="icon-button topbar-icon" data-action="refresh" aria-label="刷新"><span data-icon="refresh"></span></button>
           <div class="popover-anchor">
-            <button class="icon-button topbar-icon" data-action="open-appearance" aria-label="切换主题"><span data-icon="theme"></span></button>
-            <div id="appearance-popover" class="popover appearance-popover" role="menu"></div>
+            <button class="icon-button topbar-icon" data-action="open-appearance" aria-label="切换主题" aria-controls="appearance-popover" aria-expanded="false"><span data-icon="theme"></span></button>
+            <div id="appearance-popover" class="popover appearance-popover" role="group" aria-label="外观设置"></div>
           </div>
           <div id="topbar-service" class="service-pill"><span class="status-dot"></span><span>连接中</span></div>
         </div>
@@ -78,29 +79,30 @@
     </div>
   </div>
 
-  <div id="command-overlay" class="overlay command-overlay" aria-hidden="true">
+  <div id="command-overlay" class="overlay command-overlay" aria-hidden="true" inert>
     <div class="command-panel" role="dialog" aria-modal="true" aria-label="搜索与快捷操作">
       <div class="command-input-wrap">
         <span data-icon="search"></span>
-        <input id="command-input" type="search" autocomplete="off" placeholder="搜索页面、域名或操作…">
+        <input id="command-input" type="search" aria-label="搜索页面、域名或操作" autocomplete="off" placeholder="搜索页面、域名或操作…">
         <kbd>ESC</kbd>
       </div>
       <div id="command-results" class="command-results"></div>
     </div>
   </div>
 
-  <div id="modal-overlay" class="overlay modal-overlay" aria-hidden="true">
-    <div id="modal-panel" class="modal-panel" role="dialog" aria-modal="true"></div>
+  <div id="modal-overlay" class="overlay modal-overlay" aria-hidden="true" inert>
+    <div id="modal-panel" class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1"></div>
   </div>
 
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/js/core.js?v=safety-2" defer></script>
-  <script src="/js/dashboard-domains.js?v=safety-2" defer></script>
-  <script src="/js/candidates-ops-logs.js?v=safety-2" defer></script>
-  <script src="/js/settings.js?v=safety-2" defer></script>
-  <script src="/js/guide.js" defer></script>
-  <script src="/js/interactions.js?v=safety-2" defer></script>
-  <script src="/js/events.js?v=safety-2" defer></script>
+  <script src="/js/motion.js?v=motion-1" defer></script>
+  <script src="/js/core.js?v=motion-1" defer></script>
+  <script src="/js/dashboard-domains.js?v=motion-1" defer></script>
+  <script src="/js/candidates-ops-logs.js?v=motion-1" defer></script>
+  <script src="/js/settings.js?v=motion-1" defer></script>
+  <script src="/js/guide.js?v=motion-1" defer></script>
+  <script src="/js/interactions.js?v=motion-1" defer></script>
+  <script src="/js/events.js?v=motion-1" defer></script>
 </body>
 </html>

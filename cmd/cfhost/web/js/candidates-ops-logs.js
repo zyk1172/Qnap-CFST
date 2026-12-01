@@ -9,22 +9,58 @@ function cfstCooldownMeta() {
   return { ...state, active: blocked, label: blocked ? '冷却中' : blockedCount ? '部分源冷却' : waiting ? '等待间隔' : recovered ? '待恢复验证' : '可申请', detail: blocked ? `全部源冷却，最早可申请 ${fmtTime(next || state.until)}` : blockedCount ? `${blockedCount}/${sources.length} 个源限流；最早测速 ${fmtTime(next)}` : waiting ? `最早可申请 ${fmtTime(next)}` : recovered ? '冷却已结束，等待小规模恢复探测' : '仍受全局测速间隔限制' }
 }
 
-function renderCandidates() {
+function sortedCandidates() {
   const list = [...(store.state.candidates || [])]
-  const rateLimit = cfstCooldownMeta()
   const by = store.candidateSort
-  list.sort((a, b) => {
+  return list.sort((a, b) => {
     if (by === 'speed') return (Number(b.speedMB) || 0) - (Number(a.speedMB) || 0) || (Number(a.delayMs) || 0) - (Number(b.delayMs) || 0)
     if (by === 'loss') return (Number(a.lossRate) || 0) - (Number(b.lossRate) || 0) || (Number(a.delayMs) || 0) - (Number(b.delayMs) || 0)
     return (Number(a.delayMs) || 0) - (Number(b.delayMs) || 0) || (Number(b.speedMB) || 0) - (Number(a.speedMB) || 0)
   })
+}
+
+function candidateQualityHTML(list) {
+  if (!list.length) return emptyState('先执行一次 CFST 测速')
   const maxSpeed = Math.max(...list.map(candidate => Number(candidate.speedMB) || 0), 1)
   const maxDelay = Math.max(...list.map(candidate => Number(candidate.delayMs) || 0), 1)
-  const best = list[0]
+  return list.slice(0, 8).map(candidate => `
+    <div class="metric-line">
+      <div class="metric-line-label"><strong>${esc(candidate.ip)}</strong><small>${esc(candidate.colo || '—')}</small></div>
+      <div class="metric-bars">
+        <div class="metric-bar"><i style="--value:${Math.max(4, 100 - (Number(candidate.delayMs) || 0) / maxDelay * 100)}%"></i></div>
+        <div class="metric-bar speed"><i style="--value:${(Number(candidate.speedMB) || 0) / maxSpeed * 100}%"></i></div>
+      </div>
+      <div class="metric-line-value">${Number(candidate.delayMs || 0).toFixed(1)} ms<br>${candidate.latencyOnly ? '未测速' : `${Number(candidate.speedMB || 0).toFixed(2)} MB/s`}</div>
+    </div>
+  `).join('')
+}
+
+function candidateRowsHTML(list) {
+  return list.length ? list.map((candidate, index) => `
+    <tr><td>${index + 1}</td><td class="mono"><strong>${esc(candidate.ip)}</strong></td><td>${Number(candidate.lossRate || 0).toFixed(3)}</td><td>${Number(candidate.delayMs || 0).toFixed(1)} ms</td><td>${candidate.latencyOnly ? '未测速 · 需域名验证' : `<strong>${Number(candidate.speedMB || 0).toFixed(2)}</strong> MB/s`}</td><td>${esc(candidate.colo || '—')}</td><td>${esc(candidate.source || '历史记录')}</td><td>${fmtTime(candidate.observedAt)}${!candidate.observedAt || Date.now() - Date.parse(candidate.observedAt) > store.config.repair.candidateTTLMinutes * 60000 ? ' · 已过期' : ''}</td></tr>
+  `).join('') : '<tr><td colspan="8" class="table-empty">暂无候选数据</td></tr>'
+}
+
+function candidateLeaderHTML(candidate) {
+  return candidate ? infoLine('当前排序第一', `${candidate.ip} · ${Number(candidate.delayMs || 0).toFixed(1)} ms`, 'success') : ''
+}
+
+function updateCandidateOrder() {
+  const list = sortedCandidates()
+  const quality = $('#candidate-quality')
+  quality.innerHTML = candidateQualityHTML(list)
+  quality.classList.add('is-sorting')
+  $('#candidate-rows').innerHTML = candidateRowsHTML(list)
+  $('#candidate-leader').innerHTML = candidateLeaderHTML(list[0])
+}
+
+function renderCandidates() {
+  const list = sortedCandidates()
+  const rateLimit = cfstCooldownMeta()
 
   return `
     ${pageHeader('候选 IP', '查看候选结果；手动测速跳过内部预算，自动任务继续遵守间隔和冷却。', `<button class="btn" data-job="run">${icon('bolt')}手动强制测速</button>`)}
-    <div class="grid cols-4">
+    <div class="grid cols-4 stat-grid">
       ${statCard('候选数量', list.length, store.config.cfst.ipv6 ? '当前 IPv6 池' : '当前 IPv4 池', 'network', 'info', true)}
       ${statCard('最低延迟', list.length ? Math.min(...list.map(candidate => Number(candidate.delayMs) || Infinity)).toFixed(1) : '—', list.length ? 'ms' : '尚无数据', 'activity', 'success', false)}
       ${statCard('最高速度', list.length ? Math.max(...list.map(candidate => Number(candidate.speedMB) || 0)).toFixed(2) : '—', list.length ? 'MB/s' : '尚无数据', 'bolt', 'warning', false)}
@@ -33,18 +69,7 @@ function renderCandidates() {
     <div class="grid cols-2 section">
       <section class="card">
         <div class="card-head"><div><h2 class="card-title">候选质量</h2><div class="card-subtitle">按延迟与速度对比 Top 8</div></div></div>
-        <div class="card-body metric-stack">
-          ${list.length ? list.slice(0, 8).map(candidate => `
-            <div class="metric-line">
-              <div class="metric-line-label"><strong>${esc(candidate.ip)}</strong><small>${esc(candidate.colo || '—')}</small></div>
-              <div>
-                <div class="metric-bar"><i style="--value:${Math.max(4, 100 - (Number(candidate.delayMs) || 0) / maxDelay * 100)}%"></i></div>
-                <div class="metric-bar speed" style="margin-top:5px"><i style="--value:${(Number(candidate.speedMB) || 0) / maxSpeed * 100}%"></i></div>
-              </div>
-              <div class="metric-line-value">${Number(candidate.delayMs || 0).toFixed(1)} ms<br>${candidate.latencyOnly ? '未测速' : `${Number(candidate.speedMB || 0).toFixed(2)} MB/s`}</div>
-            </div>
-          `).join('') : emptyState('先执行一次 CFST 测速')}
-        </div>
+        <div id="candidate-quality" class="card-body metric-stack">${candidateQualityHTML(list)}</div>
       </section>
       <section class="card">
         <div class="card-head"><div><h2 class="card-title">当前测速配置</h2><div class="card-subtitle">完整测速会使用这些参数</div></div><button class="btn secondary small" data-nav="settings">设置 ${icon('chevron')}</button></div>
@@ -64,25 +89,19 @@ function renderCandidates() {
           ${Object.values(store.state.cfstSources || {}).map(source => infoLine(source.origin, source.rateLimit?.active ? `冷却至 ${fmtTime(source.rateLimit.until)}` : source.lastError ? `最近未取得带宽结果 · 最早重试 ${fmtTime(source.retryAt)}` : '可参与轮换')).join('')}
           ${infoLine('最近触发原因', store.state.cfstSchedule?.reason || '—')}
           ${infoLine('最近限流', fmtTime(rateLimit.detectedAt))}
-          ${best ? infoLine('当前排序第一', `${best.ip} · ${Number(best.delayMs || 0).toFixed(1)} ms`, 'success') : ''}
+          <div id="candidate-leader">${candidateLeaderHTML(list[0])}</div>
         </div>
       </section>
     </div>
     <section class="card section">
-      <div class="card-head">
+      <div class="card-head candidate-list-head">
         <div><h2 class="card-title">全部候选</h2><div class="card-subtitle">过期记录不会直接参与选择；未测带宽的候选仅供需要域名验证的延迟策略使用</div></div>
-        <div class="segmented">
-          <button data-candidate-sort="latency" class="${by === 'latency' ? 'is-active' : ''}">延迟</button>
-          <button data-candidate-sort="speed" class="${by === 'speed' ? 'is-active' : ''}">速度</button>
-          <button data-candidate-sort="loss" class="${by === 'loss' ? 'is-active' : ''}">丢包</button>
-        </div>
+        ${segmentedControl('候选排序', 'candidate-sort', store.candidateSort, [['latency', '延迟'], ['speed', '速度'], ['loss', '丢包']])}
       </div>
       <div class="card-body">
         <div class="table-wrap">
           <table class="data-table"><thead><tr><th>#</th><th>IP</th><th>丢包率</th><th>延迟</th><th>下载速度</th><th>地区</th><th>测速源</th><th>采样时间</th></tr></thead>
-          <tbody>${list.length ? list.map((candidate, index) => `
-            <tr><td>${index + 1}</td><td class="mono"><strong>${esc(candidate.ip)}</strong></td><td>${Number(candidate.lossRate || 0).toFixed(3)}</td><td>${Number(candidate.delayMs || 0).toFixed(1)} ms</td><td>${candidate.latencyOnly ? '未测速 · 需域名验证' : `<strong>${Number(candidate.speedMB || 0).toFixed(2)}</strong> MB/s`}</td><td>${esc(candidate.colo || '—')}</td><td>${esc(candidate.source || '历史记录')}</td><td>${fmtTime(candidate.observedAt)}${!candidate.observedAt || Date.now() - Date.parse(candidate.observedAt) > store.config.repair.candidateTTLMinutes * 60000 ? ' · 已过期' : ''}</td></tr>
-          `).join('') : '<tr><td colspan="8" class="table-empty">暂无候选数据</td></tr>'}</tbody></table>
+          <tbody id="candidate-rows">${candidateRowsHTML(list)}</tbody></table>
         </div>
       </div>
     </section>
@@ -114,11 +133,11 @@ function renderOperations() {
   const sync = store.state.sync || {}
   return `
     ${pageHeader('任务与历史', '手动运行维护任务，查看调度、同步和最近执行记录。')}
-    <div class="grid cols-4">
-      ${operationCard('repair', '智能 Repair', '验证当前映射，仅在需要时使用候选或完整测速。', 'repair')}
-      ${operationCard('optimize', '手动完整优化', '跳过内部预算，重新测速并选择各域名的可用 IP。', 'optimize')}
-      ${operationCard('apply', '应用 Hosts', '将当前已验证映射写入宿主机受管 Marker。', 'host')}
-      ${operationCard('sync', '同步 GitHub', '原子发布 hosts-map.tsv 与 status.json。', 'sync')}
+    <div class="grid cols-4 action-grid">
+      ${actionTile('repair', '智能 Repair', '验证当前映射，仅在需要时使用候选或完整测速。', 'repair')}
+      ${actionTile('optimize', '手动完整优化', '跳过内部预算，重新测速并选择各域名的可用 IP。', 'optimize')}
+      ${actionTile('apply', '应用 Hosts', '将当前已验证映射写入宿主机受管 Marker。', 'host')}
+      ${actionTile('sync', '同步 GitHub', '原子发布 hosts-map.tsv 与 status.json。', 'sync')}
     </div>
     <div class="grid cols-2 section">
       <section class="card">
@@ -181,15 +200,6 @@ function historyRow(item) {
   `
 }
 
-function operationCard(action, title, description, iconName) {  return `
-    <button class="card stat-card hoverable operation-card" data-op="${action}">
-      <div class="stat-head"><span class="stat-icon">${icon(iconName)}</span><span class="chip">${action === 'apply' ? 'Hosts' : action === 'sync' ? 'GitHub' : 'Task'}</span></div>
-      <div class="operation-title">${esc(title)}</div>
-      <div class="stat-foot operation-desc">${esc(description)}</div>
-    </button>
-  `
-}
-
 function filteredLogs() {
   const logs = store.logPaused ? (store.frozenLogs || []) : (store.state.logs || [])
   const query = store.logQuery.trim().toLowerCase()
@@ -216,17 +226,17 @@ function updateLogResults() {
 function renderLogs() {
   const { logs, filtered } = filteredLogs()
   return `
-    ${pageHeader('日志', '实时查看 CFST、Repair、Tracker、Hosts 与同步运行日志.',
+    ${pageHeader('日志', '实时查看 CFST、Repair、Tracker、Hosts 与同步运行日志。',
       `<button class="btn secondary" data-action="copy-logs">${icon('copy')}复制</button>
-       <button class="btn ${store.logPaused ? '' : 'secondary'}" data-action="toggle-log-pause">${icon(store.logPaused ? 'play' : 'pause')}${store.logPaused ? '继续' : '暂停'}</button>`)}
+       <button class="btn ${store.logPaused ? '' : 'secondary'}" data-action="toggle-log-pause"><span class="log-pause-icon">${icon(store.logPaused ? 'play' : 'pause')}</span><span class="log-pause-copy">${store.logPaused ? '继续' : '暂停'}</span></button>`)}
     <div class="toolbar">
-      <div class="search-field">${icon('search')}<input id="log-search" type="search" value="${esc(store.logQuery)}" placeholder="筛选日志内容"></div>
+      <div class="search-field">${icon('search')}<input id="log-search" type="search" value="${esc(store.logQuery)}" aria-label="筛选日志内容" placeholder="筛选日志内容"></div>
       <span class="toolbar-spacer"></span>
       <span class="chip ${store.state.running ? 'primary' : 'success'}"><span class="dot"></span>${store.state.running ? jobLabel(store.state.currentJob) : '空闲'}</span>
       <span id="log-count" class="chip">${filtered.length} / ${logs.length}</span>
     </div>
     <div class="log-shell">
-      <div class="log-toolbar"><span class="log-dots"><i></i><i></i><i></i></span><span class="log-title">CFHost runtime · ${store.logPaused ? 'PAUSED' : 'LIVE'}</span></div>
+      <div class="log-toolbar"><span class="log-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="log-mode" class="log-title">CFHost runtime · ${store.logPaused ? 'PAUSED' : 'LIVE'}</span></div>
       <div id="log-content" class="log-content">${logLinesHTML(filtered)}</div>
     </div>
   `
