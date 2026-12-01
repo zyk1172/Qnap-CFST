@@ -47,7 +47,7 @@ function renderDashboard() {
     ${hostsMaintenanceBlocked() ? `<div class="alert warning">${icon('warning')}<div><strong>Hosts 异常，自动维护已暂停</strong><span>保留当前文件和映射，暂停站点探测与自动测速。恢复文件绑定后将自动恢复；也可手动 Repair 立即复查。</span><span>${esc(store.state.hostsMaintenance?.error || '文件绑定与 NAS 当前 Hosts 不一致')}</span>${store.state.hostsMaintenance?.nextCheck ? `<span>下次本地检查：${esc(fmtTime(store.state.hostsMaintenance.nextCheck))}</span>` : ''}</div></div>` : store.state.hostsBinding === 'unverified' ? `<div class="alert warning">${icon('warning')}<div><strong>宿主机 Hosts 绑定未验证</strong><span>请配置宿主机目录只读挂载及验证路径。</span></div></div>` : ''}
     ${unresolvedNotice()}
     ${store.state.hostsClearedAt && !store.config.autoApply ? `<div class="alert warning">${icon('info')}<div><strong>CFHost Hosts 规则已清空</strong><span>自动应用已关闭。下方保留的内部映射尚未写入 Hosts；点击“应用 Hosts”可重新应用。</span></div></div>` : ''}
-    <div class="grid cols-4">
+    <div class="grid cols-4 stat-grid">
       ${statCard('运行状态', store.state.running ? jobLabel(store.state.currentJob) : '空闲', store.state.running ? '任务执行中' : '等待下一次计划任务', 'activity', store.state.running ? '' : 'success', false)}
       ${statCard('受管域名', counts.total, counts.unverified ? `${counts.unverified} 个状态待确认` : `${counts.ok} 正常 · ${counts.failed} 待处理`, 'globe', 'info', true)}
       ${statCard('候选 IP', candidate.count, candidate.count ? `最低延迟 ${candidate.bestDelay.toFixed(1)} ms` : '尚未执行测速', 'network', '', true)}
@@ -67,13 +67,13 @@ function renderDashboard() {
         <div class="card-head"><div><h2 class="card-title">快捷操作</h2><div class="card-subtitle">常用维护操作</div></div></div>
         <div class="card-body">
           <div class="quick-grid">
-            ${quickAction('run', '强制测速', '重新生成 CFST 候选', 'bolt')}
-            ${quickAction('repair', '智能 Repair', '验证并修复失效映射', 'repair')}
-            ${quickAction('optimize', '手动完整优化', '全局重测并重新选择所有域名', 'optimize')}
-            ${quickAction('apply', '应用 Hosts', '写入当前已验证映射', 'host')}
-            ${quickAction('clear', '全部清空', '仅清空 CFHost 添加的 Hosts 规则', 'trash')}
-            ${quickAction('sync', '同步 GitHub', '发布 hosts-map 与状态', 'sync')}
-            ${quickAction('settings', '打开设置', '调整测速与策略', 'settings', true)}
+            ${actionTile('run', '强制测速', '重新生成 CFST 候选', 'bolt')}
+            ${actionTile('repair', '智能 Repair', '验证并修复失效映射', 'repair')}
+            ${actionTile('optimize', '手动完整优化', '全局重测并重新选择所有域名', 'optimize')}
+            ${actionTile('apply', '应用 Hosts', '写入当前已验证映射', 'host')}
+            ${actionTile('clear', '全部清空', '仅清空 CFHost 添加的 Hosts 规则', 'trash', 'danger')}
+            ${actionTile('sync', '同步 GitHub', '发布 hosts-map 与状态', 'sync')}
+            ${actionTile('settings', '打开设置', '调整测速与策略', 'settings', '', true)}
           </div>
         </div>
       </section>
@@ -121,7 +121,7 @@ function renderHealthRows() {
     const detail = hostsMaintenanceBlocked() ? '维护暂停，当前状态待确认；保留已有映射' : statuses[domain.host] || (ok ? '映射可用' : '等待验证')
     return `
       <div class="health-row">
-        <span class="health-icon" style="color:${ok ? 'var(--success)' : 'var(--warning)'}">${icon(domain.class === 'follow' ? 'sync' : domain.mode === 'tracker' ? 'activity' : 'globe')}</span>
+        <span class="health-icon" style="color:${ok ? 'var(--success-ink)' : 'var(--warning-ink)'}">${icon(domain.class === 'follow' ? 'sync' : domain.mode === 'tracker' ? 'activity' : 'globe')}</span>
         <div class="health-copy"><strong>${esc(domain.host)}</strong><small>${esc(detail)}</small></div>
         <span class="chip ${ok ? 'success' : 'warning'}"><span class="dot"></span>${mappings[domain.host] ? esc(mappings[domain.host]) : '未映射'}</span>
       </div>
@@ -129,8 +129,13 @@ function renderHealthRows() {
   }).join('')
 }
 
-function quickAction(action, title, description, iconName, nav = false) {
-  return `<button class="quick-action" ${nav ? `data-nav="${action}"` : `data-op="${action}"`}>${icon(iconName)}<strong>${esc(title)}</strong><small>${esc(description)}</small></button>`
+function actionTile(action, title, description, iconName, tone = '', nav = false) {
+  return `
+    <button class="action-tile ${tone}" ${nav ? `data-nav="${action}"` : `data-op="${action}"`}>
+      <span class="stat-icon ${tone}">${icon(iconName)}</span>
+      <strong>${esc(title)}</strong><small>${esc(description)}</small>
+    </button>
+  `
 }
 
 function infoLine(label, value, variant = '') {
@@ -413,7 +418,7 @@ function domainRowsHTML(domains, filtered) {
       <tr class="domain-main-row ${expanded ? 'is-expanded' : ''}">
         <td class="domain-primary-cell">
           <button class="domain-expand-button" data-domain-expand="${realIndex}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? '收起详情' : '展开详情'}">
-            <span class="domain-host-text">${esc(domain.host)}</span>
+            <span class="domain-host-text" title="${esc(domain.host)}">${esc(domain.host)}</span>
             ${icon('chevron', 'domain-expand-chevron')}
           </button>
         </td>
@@ -432,7 +437,7 @@ function domainRowsHTML(domains, filtered) {
         </td>
         <td class="domain-actions-cell">
           <div class="table-actions domain-actions">
-            ${paused ? `<button class="icon-button domain-action" data-resume-domain="${realIndex}" aria-label="恢复自动维护 ${esc(domain.host)}" title="恢复自动维护并清零连续失败计数" ${store.state?.running ? 'disabled' : ''}>${icon('play')}</button>` : ''}
+            ${paused ? `<button class="icon-button domain-action resume" data-resume-domain="${realIndex}" aria-label="恢复自动维护 ${esc(domain.host)}" title="恢复自动维护并清零连续失败计数" ${store.state?.running ? 'disabled' : ''}>${icon('play')}</button>` : ''}
             <button class="icon-button domain-action maintain" data-maintain-domain="${realIndex}" aria-label="手动维护 ${esc(domain.host)}" title="${domain.class === 'follow' ? '同步跟随域名当前 IP' : '手动维护一次，跳过自动维护限制'}" ${!domain.enabled || store.state?.running ? 'disabled' : ''}>${maintaining ? icon('activity') : icon(domain.class === 'follow' ? 'sync' : 'repair')}</button>
             <button class="icon-button domain-action edit" data-edit-domain="${realIndex}" aria-label="编辑 ${esc(domain.host)}" title="编辑">${icon('edit')}</button>
             <button class="icon-button domain-action toggle" data-toggle-domain="${realIndex}" aria-label="${domain.enabled ? '停用' : '启用'} ${esc(domain.host)}" title="${domain.enabled ? '停用' : '启用'}">${icon(domain.enabled ? 'pause' : 'play')}</button>
@@ -473,7 +478,11 @@ function domainRowsHTML(domains, filtered) {
 function updateDomainResults() {
   const { domains, filtered } = filteredDomains()
   const rows = $('#domain-rows')
-  if (rows) rows.innerHTML = domainRowsHTML(domains, filtered)
+  if (rows) {
+    const focusedDomain = document.activeElement?.dataset.domainExpand
+    rows.innerHTML = domainRowsHTML(domains, filtered)
+    if (focusedDomain !== undefined) rows.querySelector(`[data-domain-expand="${Number(focusedDomain)}"]`)?.focus({ preventScroll: true })
+  }
   const count = $('#domain-count')
   if (count) count.textContent = `${filtered.length} / ${domains.length}`
 }
@@ -485,14 +494,9 @@ function renderDomains() {
     ${pageHeader('域名', '管理 Cloudflare 优选域名、Tracker 与跟随映射策略。', `<button class="btn" data-action="add-domain">${icon('plus')}添加域名</button>`)}
     <section class="card">
       <div class="card-body">
-        <div class="toolbar">
-          <div class="search-field">${icon('search')}<input id="domain-search" type="search" value="${esc(store.domainQuery)}" placeholder="搜索域名、策略或跟随目标"></div>
-          <div class="segmented">
-            <button data-domain-filter="all" class="${store.domainFilter === 'all' ? 'is-active' : ''}">全部</button>
-            <button data-domain-filter="tracker" class="${store.domainFilter === 'tracker' ? 'is-active' : ''}">Tracker</button>
-            <button data-domain-filter="enabled" class="${store.domainFilter === 'enabled' ? 'is-active' : ''}">已启用</button>
-            <button data-domain-filter="failed" class="${store.domainFilter === 'failed' ? 'is-active' : ''}">待处理</button>
-          </div>
+        <div class="toolbar domain-toolbar">
+          <div class="search-field">${icon('search')}<input id="domain-search" type="search" value="${esc(store.domainQuery)}" aria-label="搜索域名、策略或跟随目标" placeholder="搜索域名、策略或跟随目标"></div>
+          ${segmentedControl('域名筛选', 'domain-filter', store.domainFilter, [['all', '全部'], ['tracker', 'Tracker'], ['enabled', '已启用'], ['failed', '待处理']])}
           <span class="toolbar-spacer"></span>
           <span id="domain-count" class="chip info">${filtered.length} / ${domains.length}</span>
         </div>

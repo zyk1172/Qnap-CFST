@@ -58,7 +58,7 @@ function fixture() {
     matchMedia: () => ({ addEventListener() {} }),
     AbortController, setTimeout, clearTimeout,
   })
-  for (const name of ['core', 'interactions', 'events']) {
+  for (const name of ['motion', 'core', 'interactions', 'events']) {
     const source = readFileSync(join(__dirname, 'web/js', `${name}.js`), 'utf8')
     vm.runInContext(name === 'events' ? source.replace(/\nboot\(\)\s*$/, '') : source, context)
   }
@@ -307,7 +307,8 @@ test('canceling refresh keeps the settings draft without reading the API', async
   f.store.dirty = true
   f.context.confirmAction = () => Promise.resolve(false)
   f.context.api = () => { throw new Error('refresh should not request data') }
-  await f.handleClick({ target: { closest: selector => selector === '[data-action]' ? { dataset: { action: 'refresh' } } : null } })
+  const refresh = { dataset: { action: 'refresh' }, getAttribute: () => null }
+  await f.handleClick({ target: { closest: selector => selector === '[data-action]' ? refresh : null } })
   assert.equal(f.store.configDraft.cfst.threads, 123)
   assert.equal(f.store.dirty, true)
 })

@@ -18,6 +18,7 @@ jobs:
           cache: true
       - name: Validate Web UI JavaScript
         run: |
+          node --check cmd/cfhost/web/js/motion.js
           node --check cmd/cfhost/web/js/core.js
           node --check cmd/cfhost/web/js/dashboard-domains.js
           node --check cmd/cfhost/web/js/candidates-ops-logs.js

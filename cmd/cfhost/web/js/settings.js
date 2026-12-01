@@ -27,7 +27,7 @@ function renderSettings() {
             ${numberField('cfst.degradedDownloadSeconds', '冷却后恢复探测时长（最多 3 秒）', config.cfst.degradedDownloadSeconds, '秒')}
             ${numberField('cfst.rateLimitFallbackMinutes', '无 Retry-After 时冷却', config.cfst.rateLimitFallbackMinutes, '分钟')}
             ${textField('cfst.downloadUrl', '主测速 URL', config.cfst.downloadUrl, '', 'span-2')}
-            <div class="field span-2"><label>其他测速 URL（每行一个）</label><textarea data-config-path="cfst.downloadUrls" data-config-type="lines" rows="3">${esc((config.cfst.downloadUrls || []).join('\n'))}</textarea><span class="hint">按轮次选择可用源；每轮只测速一次。相同后端共享限流冷却。</span></div>
+            <div class="field span-2"><label for="cfst-download-urls">其他测速 URL（每行一个）</label><textarea id="cfst-download-urls" data-config-path="cfst.downloadUrls" data-config-type="lines" rows="3">${esc((config.cfst.downloadUrls || []).join('\n'))}</textarea><span class="hint">按轮次选择可用源；每轮只测速一次。相同后端共享限流冷却。</span></div>
           </div>
           ${switchRow('cfst.ipv6', 'IPv6 IP 池', '开启后 CFST 使用 ipv6.txt 候选池。', config.cfst.ipv6)}
           <div class="alert info">自动任务遇到 429 或带 Retry-After 的 503 后暂停下载测速，冷却后先进行少量恢复探测。手动操作可跳过内部预算；新的服务端拒绝仍会记录并停止本轮下载。</div>
@@ -177,30 +177,30 @@ function settingsNavButton(id, label, iconName, active = false) {
 function settingsSection(id, title, description, content) {
   return `
     <section id="settings-${id}" class="card settings-section">
-      <div class="card-head"><div><h2 class="settings-section-title">${esc(title)}</h2><p class="settings-section-desc">${esc(description)}</p></div></div>
+      <div class="card-head"><div><h2 class="card-title">${esc(title)}</h2><div class="card-subtitle">${esc(description)}</div></div></div>
       <div class="card-body">${content}</div>
     </section>
   `
 }
 
 function numberField(path, label, value, hint = '', step = '1') {
-  return `<div class="field"><label>${esc(label)}</label><input type="number" step="${step}" data-config-path="${path}" data-config-type="number" value="${esc(value)}">${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</div>`
+  return `<div class="field"><label for="config-${path}">${esc(label)}</label><input id="config-${path}" type="number" step="${step}" data-config-path="${path}" data-config-type="number" value="${esc(value)}">${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</div>`
 }
 
 function textField(path, label, value, placeholder = '', className = '') {
-  return `<div class="field ${className}"><label>${esc(label)}</label><input type="text" data-config-path="${path}" value="${esc(value)}" placeholder="${esc(placeholder)}"></div>`
+  return `<div class="field ${className}"><label for="config-${path}">${esc(label)}</label><input id="config-${path}" type="text" data-config-path="${path}" value="${esc(value)}" placeholder="${esc(placeholder)}"></div>`
 }
 
 function passwordField(path, label, value, placeholder = '') {
-  return `<div class="field"><label>${esc(label)}</label><input type="password" autocomplete="new-password" data-config-path="${path}" value="${esc(value)}" placeholder="${esc(placeholder)}"></div>`
+  return `<div class="field"><label for="config-${path}">${esc(label)}</label><input id="config-${path}" type="password" autocomplete="new-password" data-config-path="${path}" value="${esc(value)}" placeholder="${esc(placeholder)}"></div>`
 }
 
 function switchRow(path, title, description, checked) {
   return `
-    <div class="switch-row">
-      <div class="switch-copy"><strong>${esc(title)}</strong><small>${esc(description)}</small></div>
-      <label class="switch"><input type="checkbox" data-config-path="${path}" data-config-type="bool" ${checked ? 'checked' : ''}><span></span></label>
-    </div>
+    <label class="switch-row">
+      <span class="switch-copy"><strong>${esc(title)}</strong><small>${esc(description)}</small></span>
+      <span class="switch"><input type="checkbox" aria-label="${esc(title)}" data-config-path="${path}" data-config-type="bool" ${checked ? 'checked' : ''}><span></span></span>
+    </label>
   `
 }
 
@@ -218,13 +218,14 @@ function hydrateIcons(root = document) {
 }
 
 function animateNumbers() {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (reducedMotion.matches) return
   document.querySelectorAll('[data-animate-number]').forEach(element => {
     const target = Number(element.dataset.animateNumber) || 0
     const started = performance.now()
-    const duration = 420
+    const duration = 580
     const tick = now => {
-      const progress = Math.min((now - started) / duration, 1)
+      if (!element.isConnected) return
+      const progress = reducedMotion.matches ? 1 : Math.min((now - started) / duration, 1)
       const eased = 1 - Math.pow(1 - progress, 4)
       element.textContent = Math.round(target * eased).toLocaleString()
       if (progress < 1) requestAnimationFrame(tick)
@@ -243,6 +244,6 @@ function containerHostsChoices(config) {
     <div class="switch-row">
       <div class="switch-copy"><strong>${esc(item.name)}</strong><small>${esc(item.state)} · ${esc(pending.includes(item.name) ? '等待清理 · ' + (item.status || '等待重试') : item.status || '未同步')}</small></div>
       <button class="btn secondary small" data-clear-container-host="${esc(item.name)}">清理规则</button>
-      <label class="switch"><input type="checkbox" data-container-host-target="${esc(item.name)}" ${selected.includes(item.name) ? 'checked' : ''}><span></span></label>
+      <label class="switch"><input type="checkbox" aria-label="同步 ${esc(item.name)} 的 Hosts" data-container-host-target="${esc(item.name)}" ${selected.includes(item.name) ? 'checked' : ''}><span></span></label>
     </div>`).join('')
 }

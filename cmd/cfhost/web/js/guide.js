@@ -164,10 +164,14 @@ function renderGuide() {
 
 function focusGuideSection() {
   const [route, section] = location.hash.replace(/^#\/?/, '').split('/')
-  if (route !== 'guide' || !section) return false
-  const element = document.getElementById('/guide/' + section)
+  if (route !== 'guide') return false
+  $$('.guide-toc a').forEach(link => {
+    if (link.hash === location.hash) link.setAttribute('aria-current', 'location')
+    else link.removeAttribute('aria-current')
+  })
+  const element = section ? document.getElementById('/guide/' + section) : null
   if (!element) return false
   element.focus({ preventScroll: true })
-  element.scrollIntoView()
+  element.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'start' })
   return true
 }

@@ -32,17 +32,20 @@ async function handleClick(event) {
     await clearContainerHosts(clearTarget.dataset.clearContainerHost)
     return
   }
-  const action = event.target.closest('[data-action]')?.dataset.action
+  const actionButton = event.target.closest('[data-action]')
+  const action = actionButton?.dataset.action
   if (action === 'open-sidebar') openSidebar()
   else if (action === 'close-sidebar') closeSidebar()
   else if (action === 'open-command') openCommand()
   else if (action === 'open-appearance') openAppearance()
   else if (action === 'refresh') {
+    if (actionButton.getAttribute('aria-busy') === 'true') return
     if (store.configSaving) {
       toast('正在保存设置', '保存完成后再刷新。')
       return
     }
     if (store.dirty && !await confirmAction('刷新并放弃更改', '刷新会放弃未保存的设置，重新读取当前配置。', '放弃并刷新', true)) return
+    actionButton.setAttribute('aria-busy', 'true')
     try {
       await loadAll()
       renderPage(false, false)
@@ -50,6 +53,8 @@ async function handleClick(event) {
       toast('已刷新', '配置和运行状态已重新读取。', 'success')
     } catch (error) {
       toast('刷新失败', error.message, 'error')
+    } finally {
+      actionButton.removeAttribute('aria-busy')
     }
   } else if (action === 'close-modal') closeModal(false)
   else if (action === 'confirm-modal') closeModal(true)
@@ -69,7 +74,11 @@ async function handleClick(event) {
   } else if (action === 'toggle-log-pause') {
     if (!store.logPaused) store.frozenLogs = [...(store.state.logs || [])]
     store.logPaused = !store.logPaused
-    renderPage(false, false)
+    actionButton.classList.toggle('secondary', !store.logPaused)
+    actionButton.querySelector('.log-pause-icon').innerHTML = icon(store.logPaused ? 'play' : 'pause')
+    actionButton.querySelector('.log-pause-copy').textContent = store.logPaused ? '继续' : '暂停'
+    $('#log-mode').textContent = `CFHost runtime · ${store.logPaused ? 'PAUSED' : 'LIVE'}`
+    updateLogResults()
   }
 
   const theme = event.target.closest('[data-theme-choice]')
@@ -85,8 +94,11 @@ async function handleClick(event) {
     if (domain) {
       const opening = store.expandedDomainHost !== domain.host
       store.expandedDomainHost = opening ? domain.host : ''
-      updateDomainResults()
-      if (opening && domain.mode === 'tracker' && domain.class !== 'follow') await loadTrackerRuntime(domain)
+      const runtime = opening && domain.mode === 'tracker' && domain.class !== 'follow' ? loadTrackerRuntime(domain) : null
+      if (!runtime) updateDomainResults()
+      const button = $(`[data-domain-expand="${index}"]`)
+      animateDomainToggle(button, opening)
+      if (runtime) await runtime
     }
     return
   }
@@ -126,21 +138,25 @@ async function handleClick(event) {
 
   const filter = event.target.closest('[data-domain-filter]')
   if (filter) {
+    if (store.domainFilter === filter.dataset.domainFilter) return
     store.domainFilter = filter.dataset.domainFilter
-    renderPage(false)
+    selectSegment(filter)
+    updateDomainResults()
     return
   }
 
   const sort = event.target.closest('[data-candidate-sort]')
   if (sort) {
+    if (store.candidateSort === sort.dataset.candidateSort) return
     store.candidateSort = sort.dataset.candidateSort
-    renderPage(false)
+    selectSegment(sort)
+    updateCandidateOrder()
     return
   }
 
   const settingsNav = event.target.closest('[data-settings-nav]')
   if (settingsNav) {
-    document.querySelector(`#settings-${settingsNav.dataset.settingsNav}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.querySelector(`#settings-${settingsNav.dataset.settingsNav}`)?.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'start' })
     return
   }
 
@@ -224,14 +240,29 @@ document.addEventListener('keydown', event => {
 
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
-    commandOpen ? closeCommand() : openCommand()
+    if (!modalOpen) commandOpen ? closeCommand() : openCommand()
     return
   }
 
   if (event.key === 'Escape') {
     if (commandOpen) closeCommand()
     else if (modalOpen) closeModal(false)
-    else closeAppearance()
+    else if ($('#appearance-popover').classList.contains('is-open')) closeAppearance()
+    else closeSidebar()
+    return
+  }
+
+  if (event.key === 'Tab' && (modalOpen || commandOpen)) {
+    const overlay = $(modalOpen ? '#modal-overlay' : '#command-overlay')
+    const targets = overlay.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')
+    const first = targets[0]
+    const last = targets[targets.length - 1]
+    const focused = document.activeElement
+    if (first && (event.shiftKey ? focused === first || focused === $('#modal-panel') : focused === last)) {
+      event.preventDefault()
+      const next = event.shiftKey ? last : first
+      next.focus()
+    }
     return
   }
 
@@ -247,7 +278,7 @@ document.addEventListener('keydown', event => {
     renderCommands($('#command-input').value)
   } else if (event.key === 'Enter') {
     event.preventDefault()
-    executeCommand(store.commandIndex)
+    executeCommand(Number(document.activeElement?.dataset.commandIndex ?? store.commandIndex))
   }
 })
 
@@ -287,11 +318,11 @@ async function boot() {
     await loadAll()
     store.page = currentPageFromHash()
     updateNavigation()
-    renderPage(false, true)
+    renderPage(true)
     updateShellStatus()
     $('#app').setAttribute('aria-hidden', 'false')
     if (store.page === 'guide') focusGuideSection()
-    setTimeout(() => $('#boot-screen').classList.add('is-hidden'), 100)
+    $('#boot-screen').classList.add('is-hidden')
     store.polling = setInterval(() => refreshStatus({ quiet: false }), 3000)
     showMaintenancePauseNotice()
   } catch (error) {
