@@ -57,6 +57,34 @@ func TestHostsRecoveryAfterSystemReplacementKeepsNewInode(t *testing.T) {
 	if !os.SameFile(before,after) || !strings.HasPrefix(string(got),"127.0.0.1 new-nas\r\n# new system record\n") || !strings.Contains(string(got),"192.0.2.7 example.test") {t.Fatalf("recovery changed inode or system bytes: %q",got)}
 }
 
+func TestHostsApplyPreservesExistingBytesAfterRecovery(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hosts")
+	t.Setenv("HOSTS_VERIFY_PATH", path)
+	t.Setenv("CFHOST_DOCKER_TARGETS", "0")
+	cfg := defaultConfig()
+	cfg.HostsPath = path
+	cfg.AutoApply = true
+	cfg.Domains = []Domain{{Host: "example.test", Enabled: true}}
+	systemHosts := "127.0.0.1 nas\r\n# existing comment \xff\r\n\n"
+	if err := os.WriteFile(path, []byte(systemHosts), 0644); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{config: cfg, dataDir: dir, state: RuntimeState{
+		HostsBackup: newHostsBackup(map[string]string{"example.test": "192.0.2.1"}),
+	}}
+	app.recoverHosts()
+	stage, err := app.stageApplyMappings(cfg, map[string]string{"example.test": "192.0.2.2"})
+	if err != nil || !stage.Changed {
+		t.Fatalf("apply did not update mapping: changed=%t, error=%v", stage.Changed, err)
+	}
+	want := systemHosts + hostsBegin + "\n192.0.2.2 example.test\n" + hostsEnd + "\n"
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Fatalf("apply wrote %q, %v; want %q", got, err, want)
+	}
+}
+
 func TestHostsWriteRefusesReplacementAndExternalEdit(t *testing.T) {
 	dir:=t.TempDir()
 	path:=filepath.Join(dir,"hosts")

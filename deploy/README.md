@@ -10,6 +10,7 @@ CFHost 的程序、WebUI、配置格式和数据文件在各 NAS 上通用。平
 | --- | --- | --- |
 | 威联通 QNAP x86_64 | [Container Station](qnap/README-amd64.md) | [专用 amd64](qnap/compose-amd64.yaml) |
 | 威联通 QNAP amd64 / arm64 | 数据目录默认 `/share/Container/cfhost/data`，按实际共享文件夹调整 | [多架构](qnap/compose.yaml) |
+| 威联通 QNAP 父目录恢复模式 | 宿主机替换 Hosts 后恢复 CFHost 规则。需要父目录写入权限 | [恢复模式](qnap/compose-hosts-recovery.yaml) · [启用与验证](qnap/README-amd64.md#可选目录挂载) |
 | 群晖 Synology | [Container Manager](synology/README.md) | [群晖配置](synology/compose.yaml) |
 | 飞牛 fnOS | [Docker 应用 / SSH](fnos/README.md) | [飞牛配置](fnos/compose.yaml) |
 | 其他 Linux NAS | [Docker Compose](generic/README.md) | [通用配置](generic/compose.yaml) |

@@ -107,11 +107,13 @@ CFHost 对宿主机文件采用原地写入方式，保持 inode，不使用 ren
 
 ### 可选目录挂载
 
-系统替换 Hosts 文件后，单文件挂载可能需要重建 CFHost。父目录挂载允许 CFHost 直接访问系统替换后的文件。**使用默认目录 `/etc` 时，CFHost 可写整个宿主机 `/etc`。启用前须信任镜像和 WebUI 访问者。**
+如果 QNAP 开机或变更网络后会重新生成 Hosts，使用独立的 [compose-hosts-recovery.yaml](compose-hosts-recovery.yaml) 创建或重建同一个 CFHost 应用。父目录挂载让 CFHost 在宿主机替换 `hosts` 后仍能通过原路径访问当前文件。**使用默认目录 `/etc` 时，容器可写整个宿主机 `/etc`。仅在信任所用镜像并限制 WebUI 访问时启用。**
 
-1. 确认要管理的文件是 `CFHOST_HOSTS_DIR` 下的 `hosts`。自定义文件路径的部署可以继续使用单文件挂载。
-2. 在 QNAP Compose 的 `volumes` 中，移除 `CFHOST_HOSTS_FILE` 的读写挂载行，取消下一条父目录读写挂载行的注释，保留 `/host/etc-check` 的只读挂载。
-3. 在 `environment` 中取消 `CFHOST_HOST_DIRECTORY: "1"` 的注释，保留 `/data` 并重建 CFHost。
+1. 先在旧容器确认启用了「自动应用 Hosts」，并且原 `/data` 内已有 `hosts-last-applied.json`。若还没有备份，在 Hosts 绑定正常时先成功应用一次规则。
+2. 在 Container Station 中使用这个 Compose 的完整内容重建原应用。沿用原 `/data` 的宿主机目录、镜像、端口和自定义网络。此模板默认使用多架构镜像；x86_64 可保留原来的 `CFHOST_IMAGE=ghcr.io/zyk1172/qnap-cfst:cfhost-amd64`。`CFHOST_HOSTS_DIR` 默认为 `/etc`，其下必须有 `hosts` 文件。
+3. 重建后在 WebUI 确认 Hosts 绑定已验证、自动维护正常。下次计划重启 NAS 后，再检查宿主机 `/etc/hosts` 的 CFHost 受管区块和依赖服务的解析。消费者如果使用单文件绑定，仍需核对是否跟到当前文件。
+
+这个配置在更新镜像时继续使用，`/data` 维持同一个持久化目录。宿主机 `/etc/hosts` 是唯一生效文件，持久化备份只用于恢复 CFHost 受管规则。
 
 ## Hosts 重启恢复与容器目标
 
@@ -207,7 +209,7 @@ ports:
 docker pull ghcr.io/zyk1172/qnap-cfst:cfhost-amd64
 ```
 
-使用新版 [Compose](compose-amd64.yaml) 重建应用，并沿用原 `/data` 的宿主机目录。手动创建的容器也需要重建并补齐 [启动参数](../README.md#从镜像创建或升级容器)。单独拉取镜像或重启旧容器不会添加校验挂载或启用可选挂载。
+使用当前部署模式的 Compose 重建应用，并沿用原 `/data` 的宿主机目录。单文件模式用 [compose-amd64.yaml](compose-amd64.yaml)，父目录模式用 [compose-hosts-recovery.yaml](compose-hosts-recovery.yaml)。手动创建的容器也需要重建并补齐 [启动参数](../README.md#从镜像创建或升级容器)。单独拉取镜像或重启旧容器不会添加校验挂载或启用可选挂载。
 
 
 ## Tracker 测试种子自动发现
