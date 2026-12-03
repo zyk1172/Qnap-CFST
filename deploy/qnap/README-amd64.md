@@ -6,11 +6,7 @@
 
 ## 推荐文件
 
-直接使用：
-
-```text
-deploy/qnap/compose-amd64.yaml
-```
+默认使用单文件配置。若 QNAP 重启或修改网络时会重新生成 Hosts，可切换到父目录恢复配置。 [默认 amd64 配置](compose-amd64.yaml) · [可选恢复配置](compose-hosts-recovery.yaml)
 
 默认镜像：
 
@@ -36,7 +32,7 @@ platform: linux/amd64
 
 ## QNAP Container Station
 
-在 Container Station 的“应用程序 / Compose”中建立项目，使用 [compose-amd64.yaml](compose-amd64.yaml) 的完整内容。
+在 Container Station 的「应用程序 / Compose」中导入所选配置的完整内容。父目录模式需要先确认数据备份和写入权限。 [启用与验证步骤](#可选目录挂载)
 
 在 Container Station 中从镜像手动创建容器时，请按[镜像启动参数](../README.md#从镜像创建或升级容器)填写环境变量、端口和挂载。默认部署须添加 `/etc → /host/etc-check` 只读挂载，并设置 `HOSTS_VERIFY_PATH=/host/etc-check/hosts`。
 
@@ -109,11 +105,19 @@ CFHost 对宿主机文件采用原地写入方式，保持 inode，不使用 ren
 
 如果 QNAP 开机或变更网络后会重新生成 Hosts，使用独立的 [compose-hosts-recovery.yaml](compose-hosts-recovery.yaml) 创建或重建同一个 CFHost 应用。父目录挂载让 CFHost 在宿主机替换 `hosts` 后仍能通过原路径访问当前文件。**使用默认目录 `/etc` 时，容器可写整个宿主机 `/etc`。仅在信任所用镜像并限制 WebUI 访问时启用。**
 
-1. 先在旧容器确认 WebUI 中的 Hosts 路径为 `/host/etc/hosts`，启用了「自动应用 Hosts」，并且原 `/data` 内已有 `hosts-last-applied.json`。若还没有备份，在 Hosts 绑定正常时先成功应用一次规则。
-2. 在 Container Station 中使用这个 Compose 的完整内容重建原应用。沿用原 `/data` 的宿主机目录、镜像、端口和自定义网络。此模板默认使用多架构镜像；x86_64 可保留原来的 `CFHOST_IMAGE=ghcr.io/zyk1172/qnap-cfst:cfhost-amd64`。`CFHOST_HOSTS_DIR` 默认为 `/etc`，其下必须有 `hosts` 文件。
-3. 重建后在 WebUI 确认 Hosts 绑定已验证、自动维护正常。下次计划重启 NAS 后，再检查宿主机 `/etc/hosts` 的 CFHost 受管区块和依赖服务的解析。消费者如果使用单文件绑定，仍需核对是否跟到当前文件。
+1. 在 WebUI「设置 → Hosts 与 Tracker」中确认 Hosts 路径为 `/host/etc/hosts`，并开启「自动应用与恢复 Hosts」。检查原 `/data` 内已有 `hosts-last-applied.json`。若还没有备份，在 Hosts 绑定正常时先成功应用一次规则。
+2. 在 Container Station 中使用恢复配置的完整内容重建原应用，沿用原 `/data` 的宿主机目录、端口和自定义网络。恢复配置默认使用滚动多架构镜像 `cfhost`，x86_64 也可指定滚动标签 `ghcr.io/zyk1172/qnap-cfst:cfhost-amd64`。使用固定标签前，核对对应发布说明是否支持恢复模式。`CFHOST_HOSTS_DIR` 默认为 `/etc`，其下必须有 `hosts` 文件。
+3. 重建后在 WebUI 查看「概览」的 Hosts 维护状态，按下方命令核对设备号和 inode。下次计划重启 NAS 后重复检查，并确认宿主机 `/etc/hosts` 的 CFHost 受管区块及依赖服务的实际解析。消费者若仍指向旧文件，单独刷新它的绑定，再做解析验证。
 
 这个配置在更新镜像时继续使用，`/data` 维持同一个持久化目录。宿主机 `/etc/hosts` 是唯一生效文件，持久化备份只用于恢复 CFHost 受管规则。
+
+```sh
+stat -Lc '%d:%i %n' /etc/hosts
+docker exec cfhost stat -Lc '%d:%i %n' /host/etc/hosts /host/etc-check/hosts
+docker exec cfhost wget -qO- http://127.0.0.1:8080/healthz
+```
+
+三条文件路径的设备号和 inode 应一致。自动应用已打开时，`/healthz` 还会检查 CFHost 自己的 Hosts 维护状态，消费者的解析需单独确认。Linux Docker CI 已验证容器重建、停止再启动及运行中替换 Hosts 后的恢复。真实 QNAP 重启与消费者解析需要在部署环境复核。
 
 ## Hosts 重启恢复与容器目标
 

@@ -10,7 +10,7 @@ CFHost 的程序、WebUI、配置格式和数据文件在各 NAS 上通用。平
 | --- | --- | --- |
 | 威联通 QNAP x86_64 | [Container Station](qnap/README-amd64.md) | [专用 amd64](qnap/compose-amd64.yaml) |
 | 威联通 QNAP amd64 / arm64 | 数据目录默认 `/share/Container/cfhost/data`，按实际共享文件夹调整 | [多架构](qnap/compose.yaml) |
-| 威联通 QNAP 父目录恢复模式 | 宿主机替换 Hosts 后恢复 CFHost 规则。需要父目录写入权限 | [恢复模式](qnap/compose-hosts-recovery.yaml) · [启用与验证](qnap/README-amd64.md#可选目录挂载) |
+| 威联通 QNAP 父目录恢复模式 | 宿主机替换 Hosts 后恢复 CFHost 规则。需要父目录写权限和原有 `/data` | [恢复模式](qnap/compose-hosts-recovery.yaml) · [启用与验证](qnap/README-amd64.md#可选目录挂载) |
 | 群晖 Synology | [Container Manager](synology/README.md) | [群晖配置](synology/compose.yaml) |
 | 飞牛 fnOS | [Docker 应用 / SSH](fnos/README.md) | [飞牛配置](fnos/compose.yaml) |
 | 其他 Linux NAS | [Docker Compose](generic/README.md) | [通用配置](generic/compose.yaml) |
@@ -56,7 +56,7 @@ docker run -d --name cfhost --restart unless-stopped \
 
 | 功能 | 手动创建时的额外配置 |
 | --- | --- |
-| 系统替换 Hosts 文件后自动恢复 | 将单文件读写挂载替换为 `/etc → /host/etc` 读写挂载，保留 `/etc → /host/etc-check` 只读挂载。设置 `CFHOST_HOST_DIRECTORY=1`，并在 WebUI 开启自动应用。该模式允许 CFHost 写入整个宿主机 `/etc`。 |
+| 系统替换 Hosts 文件后自动恢复 | 将单文件读写挂载替换为 `/etc → /host/etc` 读写挂载，保留 `/etc → /host/etc-check` 只读挂载和原 `/data`。设置 `CFHOST_HOST_DIRECTORY=1`，在 WebUI 开启自动应用并确认存在已应用的映射备份。该模式允许 CFHost 写入整个宿主机 `/etc`。 [QNAP 完整步骤](qnap/README-amd64.md#可选目录挂载) |
 | 同步其他容器的 Hosts | 添加 `/var/run/docker.sock → /var/run/docker.sock`，设置 `CFHOST_DOCKER_TARGETS=1`，重建后在 WebUI 选择目标。Docker socket 具有宿主机管理权限。启用前须限制 WebUI 访问。 |
 
 ## 路径、端口和权限
@@ -66,8 +66,8 @@ docker run -d --name cfhost --restart unless-stopped \
 | `CFHOST_IMAGE` | 镜像名，可改为固定版本标签 | `ghcr.io/zyk1172/qnap-cfst:cfhost` |
 | `CFHOST_PORT` | NAS 上的 WebUI 端口 | `9876` |
 | `CFHOST_DATA_DIR` | NAS 上持久化配置、状态、历史和备份的目录 | 见各平台配置 |
-| `CFHOST_HOSTS_FILE` | NAS 上待管理的 Hosts 文件 | `/etc/hosts` |
-| `CFHOST_HOSTS_DIR` | 绑定到 `/host/etc-check` 的只读校验目录 | `/etc` |
+| `CFHOST_HOSTS_FILE` | 单文件模式下 NAS 上待管理的 Hosts 文件 | `/etc/hosts` |
+| `CFHOST_HOSTS_DIR` | 绑定到 `/host/etc-check` 的只读校验目录，父目录恢复模式也将它读写挂载到 `/host/etc` | `/etc` |
 | `TZ` | 时区 | `Asia/Shanghai` |
 
 复制平台目录的 `.env.example` 为 `.env` 后修改。CLI 命令均显式传入 `--env-file .env`。图形界面上传 YAML 时，还需把 `.env` 放在项目工作目录；若界面不读取 `.env`，直接把 YAML 中的 `${变量:-默认值}` 替换为实际值。
@@ -84,14 +84,14 @@ docker run -d --name cfhost --restart unless-stopped \
 
 需要 NAS 和容器共用一份 Hosts 时，统一使用 NAS 的 `/etc/hosts`：
 
-1. 保持 `CFHOST_HOSTS_FILE=/etc/hosts`，CFHost 内部路径为 `/host/etc/hosts`；宿主机 `/etc` 只读挂到 `/host/etc-check`，用于核对当前文件身份。
+1. CFHost 内部路径使用 `/host/etc/hosts`，宿主机 `/etc` 只读挂到 `/host/etc-check` 以核对当前文件身份。默认通过 `CFHOST_HOSTS_FILE=/etc/hosts` 写入，QNAP 父目录模式通过 `/host/etc` 写入同一文件。
 2. 在下载器等消费者中把宿主机 `/etc/hosts` 只读绑定到所需位置，通常为容器 `/etc/hosts`。只让 CFHost 对这一文件有写入权限，不另建消费者副本。
 3. 先确认镜像允许共享 Hosts，并保留它所需的 localhost、主机名和 NAS 原有非受管记录；此方式会接管消费者容器的 Hosts 文件。
-4. CFHost 原地写入，保持 inode。NAS 网络服务若替换了文件，应逐个停止并启动受影响容器，再核对文件身份与实际解析；若重启未刷新绑定，再按原配置重新创建。使用独立 DNS / DoH 的应用还需检查其解析方式。
+4. NAS 网络服务替换文件后，先核对 CFHost 与各消费者的设备号和 inode。对仍持有旧文件的容器，停止并启动后复核。如果停启未刷新绑定，按原配置重新创建受影响容器，再检查实际解析。使用独立 DNS 或 DoH 的应用还需核对其解析方式。
 
 新安装默认关闭自动 Repair 和自动应用。先保存域名、执行一次维护 / Full Optimize，确认映射，再手动应用 Hosts；按需开启自动化。恢复已有数据目录会沿用原有开关。
 
-NAS 重启、升级或网络设置变化可能重新生成系统 Hosts。检查受管区块是否仍存在，必要时在 WebUI 再应用一次；若原文件被替换，先刷新 CFHost 和消费者的绑定。不要用定时任务整份覆盖 `/etc/hosts`。
+NAS 重启、升级或网络变更后可能重新生成系统 Hosts。QNAP 父目录模式会读取当前文件，从原 `/data` 恢复 CFHost 受管区块。若规则没有恢复，先检查自动应用、持久化备份和维护状态。使用单文件挂载时，先确认绑定已指向当前文件，必要时再在 WebUI 应用规则。 [QNAP 恢复验证](qnap/README-amd64.md#可选目录挂载)
 
 ### CFHost 更新成功，但下载器仍看到旧 Hosts
 
@@ -129,7 +129,7 @@ sudo docker compose --env-file .env -f compose.yaml ps
 sudo docker compose --env-file .env -f compose.yaml logs --tail=100 cfhost
 ```
 
-访问 `http://NAS局域网IP:9876`，健康检查地址是 `/healthz`。看到页面后，确认 `/data/config.json` 对应的文件出现在选定的数据目录；重新创建容器后配置应保留。
+访问 `http://NAS局域网IP:9876`，健康检查地址是 `/healthz`。开启自动应用或 GitHub 同步时，Hosts 预检异常或维护暂停会返回 503。确认 `/data/config.json` 出现在指定的数据目录，并在重建后核对 Hosts 绑定与业务解析。
 
 更新时先备份数据目录，然后：
 
@@ -138,4 +138,4 @@ sudo docker compose --env-file .env -f compose.yaml pull
 sudo docker compose --env-file .env -f compose.yaml up -d
 ```
 
-不要删除数据目录。群晖在删除项目时可能一并删除项目目录，备份应放在项目目录外。跨 NAS 迁移时，停止旧实例后复制整个数据目录，修改新设备的挂载源路径；配置里的 Hosts 路径仍使用 `/host/etc/hosts`，下载器 URL 按新设备地址调整。旧实例和新实例不要同时管理同一 Hosts 文件。
+使用 QNAP 父目录恢复模式时，两条更新命令都用 `-f compose-hosts-recovery.yaml`，并保留原项目的网络和数据目录。群晖在删除项目时可能一并删除项目目录，备份应放在项目目录外。跨 NAS 迁移时，停止旧实例后复制整个数据目录，修改新设备的挂载源路径。配置里的 Hosts 路径仍使用 `/host/etc/hosts`，下载器 URL 按新设备地址调整。旧实例和新实例应依次切换，确保同一 Hosts 文件只有一个 CFHost 实例写入。
