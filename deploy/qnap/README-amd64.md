@@ -109,7 +109,7 @@ CFHost 对宿主机文件采用原地写入方式，保持 inode，不使用 ren
 
 如果 QNAP 开机或变更网络后会重新生成 Hosts，使用独立的 [compose-hosts-recovery.yaml](compose-hosts-recovery.yaml) 创建或重建同一个 CFHost 应用。父目录挂载让 CFHost 在宿主机替换 `hosts` 后仍能通过原路径访问当前文件。**使用默认目录 `/etc` 时，容器可写整个宿主机 `/etc`。仅在信任所用镜像并限制 WebUI 访问时启用。**
 
-1. 先在旧容器确认启用了「自动应用 Hosts」，并且原 `/data` 内已有 `hosts-last-applied.json`。若还没有备份，在 Hosts 绑定正常时先成功应用一次规则。
+1. 先在旧容器确认 WebUI 中的 Hosts 路径为 `/host/etc/hosts`，启用了「自动应用 Hosts」，并且原 `/data` 内已有 `hosts-last-applied.json`。若还没有备份，在 Hosts 绑定正常时先成功应用一次规则。
 2. 在 Container Station 中使用这个 Compose 的完整内容重建原应用。沿用原 `/data` 的宿主机目录、镜像、端口和自定义网络。此模板默认使用多架构镜像；x86_64 可保留原来的 `CFHOST_IMAGE=ghcr.io/zyk1172/qnap-cfst:cfhost-amd64`。`CFHOST_HOSTS_DIR` 默认为 `/etc`，其下必须有 `hosts` 文件。
 3. 重建后在 WebUI 确认 Hosts 绑定已验证、自动维护正常。下次计划重启 NAS 后，再检查宿主机 `/etc/hosts` 的 CFHost 受管区块和依赖服务的解析。消费者如果使用单文件绑定，仍需核对是否跟到当前文件。
 

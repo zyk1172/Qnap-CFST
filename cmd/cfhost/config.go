@@ -414,6 +414,9 @@ func loadConfig(dataDir string) (Config, error) {
 	var raw map[string]json.RawMessage
 	_ = json.Unmarshal(b, &raw)
 	d := defaultConfig()
+	if c.HostsPath == "" && os.Getenv("CFHOST_HOST_DIRECTORY") == "1" {
+		c.HostsPath = d.HostsPath
+	}
 	var repairFields map[string]json.RawMessage
 	_ = json.Unmarshal(raw["repair"], &repairFields)
 	if _, ok := repairFields["candidateMinCount"]; !ok { c.Repair.CandidateMinCount = d.Repair.CandidateMinCount }

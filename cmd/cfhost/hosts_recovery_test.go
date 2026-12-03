@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+func TestDirectoryModeLoadsSavedConfigWithoutHostsPath(t *testing.T) {
+	t.Setenv("CFHOST_HOST_DIRECTORY", "1")
+	t.Setenv("HOSTS_PATH", "/host/etc/hosts")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"autoApply":true}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(dir)
+	if err != nil || cfg.HostsPath != "/host/etc/hosts" || !cfg.AutoApply {
+		t.Fatalf("saved config did not inherit the mounted Hosts path: %q, autoApply=%t, %v", cfg.HostsPath, cfg.AutoApply, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"hostsPath":"/unrelated/hosts"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(dir); err == nil {
+		t.Fatal("directory mode accepted a conflicting saved Hosts path")
+	}
+}
+
 func TestHostsRecoveryCurrentInode(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hosts")
