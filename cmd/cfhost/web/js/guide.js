@@ -9,7 +9,7 @@ const GUIDE_CHAPTERS = [
       <ol>
         <li><strong>选择镜像和安装方式。</strong> 使用 Docker Compose 或 NAS 的容器管理界面。多架构镜像为 <code>ghcr.io/zyk1172/qnap-cfst:cfhost</code>，支持 Linux AMD64 和 ARM64。需要可回退的部署时，选用仓库发布页提供的固定版本标签。</li>
         <li><strong>准备数据目录和访问端口。</strong> 将 NAS 上专用目录挂载到容器的 <code>/data</code>，确保容器可读写。默认 Compose 将容器的 <code>8080</code> 映射到 NAS 的 <code>9876</code>。启动后在局域网打开 <code>http://NAS的局域网IP:9876</code>，如有自定义端口请使用实际端口。</li>
-        <li><strong>挂载同一份 Hosts。</strong> 将 NAS 的 <code>/etc/hosts</code> 以读写方式绑定到 CFHost 的 <code>/host/etc/hosts</code>，并把宿主机 <code>/etc</code> 只读挂到 <code>/host/etc-check</code>。设置 <code>HOSTS_VERIFY_PATH=/host/etc-check/hosts</code>，供程序核对读写挂载是否仍指向宿主机当前文件。</li>
+        <li><strong>选择 Hosts 挂载方式。</strong> 默认把 NAS 的 <code>/etc/hosts</code> 读写绑定到 CFHost 的 <code>/host/etc/hosts</code>。QNAP 如果会在开机后重新生成 Hosts，可启用<a href="#/guide/hosts-recovery">父目录恢复模式</a>。两种模式都把宿主机 <code>/etc</code> 只读挂到 <code>/host/etc-check</code>，并设置 <code>HOSTS_VERIFY_PATH=/host/etc-check/hosts</code>。</li>
         <li><strong>接入其他容器。</strong> 要让下载器或代理共用映射，按其镜像文档把同一份 NAS Hosts 只读绑定到它使用的位置，通常为容器内的 <code>/etc/hosts</code>。保留 localhost、NAS 主机名等原有条目。使用自带 DNS 或 DoH 的应用还要确认其解析链路。</li>
       </ol>
       <p class="guide-note">镜像默认以 root 运行以访问挂载文件，普通部署无需特权模式。遇到权限错误，请检查数据目录 ACL、挂载读写标志和文件所有权，无需把系统 Hosts 改成所有用户可写。</p>
@@ -72,7 +72,23 @@ const GUIDE_CHAPTERS = [
         <div><dt>全部清空</dt><dd>概览快捷操作中可移除全部 CFHost 受管 Hosts 规则，并持久关闭自动应用，保留其他规则、域名配置和候选。检查结果后可手动「应用 Hosts」恢复受管映射。</dd></div>
       </dl>
       <p><strong>可选 GitHub 同步。</strong> 在「设置 → GitHub 同步」填写目标仓库 <code>owner/name</code>、分支和容器内 Token 文件路径。Token 需要能写入目标仓库内容。保存后可从概览执行「同步 GitHub」，并到目标分支核对提交。需要随 Hosts 更新自动同步时，再开启对应开关。</p>
-      <p>更新镜像前备份 <code>/data</code> 和现用 Hosts，记下当前镜像标签或摘要。更新时沿用相同的数据目录、网络和挂载配置。更新后核对概览、Hosts 绑定及实际应用连接，出现异常时使用上一个镜像和必要的对应备份回退。</p>
+      <p>更新镜像前备份 <code>/data</code>、容器配置和现用 Hosts，并记录当前镜像标签或摘要。用当前部署模式重建原应用，沿用相同的数据目录和网络。更新后核对概览、Hosts 绑定及实际应用连接，必要时用上一个镜像和对应备份回退。</p>
+    `,
+  },
+  {
+    id: 'hosts-recovery',
+    title: 'QNAP 重启后恢复 Hosts',
+    body: `
+      <p>QNAP 开机、系统升级或变更网络时可能重新生成 <code>/etc/hosts</code>。单文件绑定可能仍指向旧文件。父目录模式通过当前路径读取新文件，并从原 <code>/data</code> 恢复 CFHost 的受管规则。NAS 原有记录、注释与换行保持原样。</p>
+      <ol>
+        <li><strong>确认恢复条件。</strong> 确认「设置 → Hosts 与 Tracker」中的 Hosts 路径为 <code>/host/etc/hosts</code>，开启「自动应用与恢复 Hosts」，并检查原数据目录内有 <code>hosts-last-applied.json</code>。缺少备份时，在绑定正常后先成功应用一次已验证的映射。</li>
+        <li><strong>按恢复模式重建原应用。</strong> 在 Container Station 导入 <code>compose-hosts-recovery.yaml</code>，沿用原数据目录、端口和网络。使用支持恢复模式的镜像，模板默认选用滚动标签 <code>cfhost</code>。模板把宿主机 <code>/etc</code> 读写挂到 <code>/host/etc</code>，同时保留用于核对的只读挂载。</li>
+        <li><strong>检查恢复结果。</strong> 重建后及下次计划重启 NAS 后，在「概览」查看 Hosts 维护状态，核对写入路径与宿主机文件的设备号和 inode，并检查实际依赖服务的解析。若某个消费者仍使用旧文件，只刷新该容器的只读绑定。</li>
+      </ol>
+      <p class="guide-note">此模式允许容器写入整个宿主机 <code>/etc</code>。启用前请确认镜像可信，并限制 WebUI 的访问范围。「全部清空」会关闭自动应用并清除恢复用的规则，后续可通过手动应用建立新的备份。</p>
+      <p class="guide-links">
+        ${guideLink(GUIDE_REPOSITORY + '/blob/master/deploy/qnap/README-amd64.md#可选目录挂载', 'QNAP 恢复模式的部署和验证步骤')}
+      </p>
     `,
   },
   {
@@ -83,6 +99,7 @@ const GUIDE_CHAPTERS = [
         <div><dt>候选太少或测速遇到 429</dt><dd>在「候选 IP」看可用储备、测速源和下次允许时间。自动测速共享间隔并遵守服务端冷却，已有候选仍可验证。连续点击强制测速会增加请求，建议等冷却结束并用现有候选定位问题。</dd></div>
         <div><dt>HTTP 401、403 或响应不匹配</dt><dd>先核对协议、路径、凭据、权限和返回正文，再区分业务错误、WAF 拦截、站点维护与候选不可达。地址变更无法补齐认证信息，也无法修复远端服务故障。</dd></div>
         <div><dt>任务显示等待续跑或站点暂停</dt><dd>在「任务与历史」看阶段耗时和待续数量。自动验证用完时间片后保存进度，真正的失败按站点退避重试。连续修复失败达到 30 次的域名会暂停自动维护，页面打开时会提示。站点恢复后可在「域名」恢复维护，或手动检查。</dd></div>
+        <div><dt>重启后 Hosts 维护暂停或规则没有恢复</dt><dd>先看「概览」中的暂停原因。文件身份不一致时检查挂载，刷新指向旧文件的容器绑定。父目录模式下，再核对原 <code>/data</code> 是否仍挂载，以及自动应用和规则备份是否存在。绑定恢复后可手动 Repair 立即复查。</dd></div>
         <div><dt>CFHost 更新了 Hosts，其他容器仍看到旧内容</dt><dd>NAS 更新网络配置时可能替换系统 Hosts 文件。旧绑定能继续指向被替换的文件，即使容器配置里的源路径相同。先只读比较设备号和 inode，再按原配置刷新受影响容器的绑定，并实测解析。CFHost 的绑定校验只覆盖它自己的写入目标。</dd></div>
         <div><dt>文件已更新，Tracker 仍标红</dt><dd>核对对应容器看到的 Hosts、实际解析 IP、代理或 Fake-IP 的处理规则，以及最近一次汇报时间和错误。用新的实际请求区分应用缓存、旧挂载和站点问题。</dd></div>
       </dl>

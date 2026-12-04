@@ -32,7 +32,7 @@ jobs:
       - run: go build ./...
       - name: Validate NAS Compose profiles
         run: |
-          for compose_file in docker-compose.yml deploy/qnap/compose.yaml deploy/qnap/compose-amd64.yaml deploy/synology/compose.yaml deploy/fnos/compose.yaml deploy/generic/compose.yaml; do
+          for compose_file in docker-compose.yml deploy/qnap/compose.yaml deploy/qnap/compose-amd64.yaml deploy/qnap/compose-hosts-recovery.yaml deploy/synology/compose.yaml deploy/fnos/compose.yaml deploy/generic/compose.yaml; do
             docker compose -f "$compose_file" config --quiet
           done
           for nas in synology fnos generic; do
@@ -44,6 +44,8 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/cfhost-arm64" ./cmd/cfhost
       - name: Build AMD64 image
         run: docker build --platform linux/amd64 -t cfhost:test .
+      - name: Verify QNAP Hosts recovery across recreation and restart
+        run: bash .github/scripts/test-qnap-hosts-recovery.sh
       - name: Verify packaged license files
         run: |
           docker run --rm --entrypoint sh cfhost:test -ec '

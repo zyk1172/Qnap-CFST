@@ -10,7 +10,7 @@
   <code>QNAP / Synology / fnOS</code> · <code>Cloudflare 优选</code> · <code>Smart Repair</code> · <code>Tracker announce</code> · <code>Hosts 管理</code>
 </p>
 
-CFHost 基于 [XIU2/CloudflareSpeedTest](https://github.com/XIU2/CloudflareSpeedTest) 的测速核心，为 NAS 场景增加 WebUI、Smart Repair、Full Optimize、Tracker 真实 announce、宿主机 Hosts 管理、运行历史和 GitHub 映射同步。
+CFHost 基于 [XIU2/CloudflareSpeedTest](https://github.com/XIU2/CloudflareSpeedTest) 的测速核心，为 NAS 提供 WebUI、Smart Repair、Full Optimize、Tracker 真实 announce、宿主机 Hosts 管理、运行历史和 GitHub 映射同步。QNAP 可选用父目录挂载，在容器重建或系统重新生成 Hosts 后，自动恢复 CFHost 的受管规则。 [QNAP 恢复模式](deploy/qnap/README-amd64.md#可选目录挂载)
 
 **当前正式版本 CFHost 1.0.2**。自动维护分批续跑、候选刷新、Hosts 绑定保护和 UI 教程见 [1.0.2 发布说明](docs/releases/1.0.2.md)。固定镜像和部署包见 [CFHost 1.0.2](https://github.com/zyk1172/Qnap-CFST/releases/tag/cfhost-v1.0.2)。版本号属于 CFHost 服务层，上游 CloudflareSpeedTest 使用独立版本号。
 
@@ -80,6 +80,7 @@ Tracker 可选真实 announce
   - 写前备份
   - 写后校验
   - 失败自动回滚
+- **QNAP Hosts 恢复**：选用父目录部署并开启自动应用后，CFHost 可从原 `/data` 中已应用的映射恢复自己的区块。NAS 原有记录、注释和换行保持原样。 [启用与验证](deploy/qnap/README-amd64.md#可选目录挂载)
 - **旧版本迁移**：可导入旧 CF-YX Marker 和 `legacy-hosts-map.tsv`。
 - **GitHub 原子同步**：一次 commit 同时发布 `hosts-map.tsv` 和 `status.json`。
 - **运行历史与日志**：保存最近任务、耗时、候选数量、映射变化和错误信息。
@@ -108,11 +109,11 @@ Tracker 可选真实 announce
 | Tracker | 样本验证支持 HTTPS announce、40 位 v1 info-hash；不支持 UDP / 明文 HTTP Tracker 或纯 v2 样本。合法业务拒绝可表示候选可达，不能解决 passkey、账号、种子注册、站点风控等问题。 |
 | 下载器 | Transmission 与 qBittorrent 支持自动取样本；主动 reannounce 保活和完整运行时健康反馈针对 Transmission。自动发现本身只读；保活可能对连接失败的种子发 reannounce，请按站点规则使用。 |
 | Hosts 生效 | 默认只管理当前 NAS 的系统 Hosts。其他容器、局域网设备和使用独立 DNS / DoH 的应用不会自动继承；具体共享文件配置见 [部署说明](deploy/README.md#hosts-生效范围)。 |
-| 系统恢复 | NAS 重启、升级或网络变更可能重写系统 Hosts，应用也可能缓存解析。QNAP 目录挂载部署在开启自动应用后可从持久化备份恢复受管映射；旧单文件绑定失效仍需重建容器。 |
+| 系统恢复 | QNAP 父目录模式支持自动恢复 CFHost 受管规则，需要启用自动应用并保留原 `/data`。仍使用单文件挂载的容器若指向旧文件，需重新建立绑定并验证解析。 |
 | 平台范围 | Docker / Compose 下的 Linux amd64、arm64；不是群晖 SPK、QNAP QPKG 或飞牛原生应用安装包。32 位 ARM、无容器套件机型、旧 Compose 与所有 NAS 固件版本不保证兼容。 |
 | 局域网与凭据 | 面向可信局域网，没有内置登录、多用户或 TLS 接入。密码输入框遮罩不等于加密存储；配置 / API / 备份及样本文件可能包含密码或 passkey。 |
 | 数据与同步 | 配置与状态依赖 `/data` 持久化，不提供多实例协调。GitHub 同步只发布映射和状态，不会自动应用到远端设备；同步失败不撤销已成功的本地 Hosts 写入。 |
-| 健康状态 | `/healthz` 返回服务状态和版本，仅说明 Web 服务可响应，不证明测速、目标站点、下载器或 Hosts 权限正常。 |
+| 健康状态 | `/healthz` 返回服务状态和版本。开启自动应用或 GitHub 同步时，Hosts 预检异常或维护暂停会返回 503。测速、目标站点、下载器和消费者解析需要独立验证。 |
 
 首次使用请先确认下载器实际如何解析域名，手动维护少量域名并检查结果，再按需开启自动应用和周期任务。更完整的参数、判定语义与未覆盖事项见 [1.0 发布说明](docs/releases/1.0.0.md)。
 
@@ -124,7 +125,7 @@ CFHost 使用 Linux 容器运行，预构建的 `cfhost` 镜像支持 `linux/amd
 
 | 设备 | 部署入口 | 数据目录默认值 |
 | --- | --- | --- |
-| 威联通 QNAP | [QNAP amd64 安装说明](deploy/qnap/README-amd64.md)；[多架构 Compose](deploy/qnap/compose.yaml) | `/share/Container/cfhost/data` |
+| 威联通 QNAP | [amd64 安装说明](deploy/qnap/README-amd64.md) · [多架构 Compose](deploy/qnap/compose.yaml) · [可选恢复模式](deploy/qnap/README-amd64.md#可选目录挂载) | `/share/Container/cfhost/data` |
 | 群晖 Synology | [Container Manager 项目安装](deploy/synology/README.md) | `/volume1/docker/cfhost/data` |
 | 飞牛 fnOS | [Docker Compose 安装](deploy/fnos/README.md) | 项目目录下的 `data` |
 | 其他 Linux NAS | [通用 Compose 安装](deploy/generic/README.md) | 项目目录下的 `data` |
@@ -149,7 +150,7 @@ CFHost 使用 Linux 容器运行，预构建的 `cfhost` 镜像支持 `linux/amd
 ghcr.io/zyk1172/qnap-cfst:cfhost-amd64
 ```
 
-**首次安装或从旧镜像升级时，请用新版 Compose 创建或重建容器。** 默认部署需要把 NAS 的 `/etc` 只读挂载到 `/host/etc-check`，并设置 `HOSTS_VERIFY_PATH=/host/etc-check/hosts`。如果在 Container Station 里手动创建容器，可直接照填[镜像启动参数](deploy/README.md#从镜像创建或升级容器)。该说明也列出了开启 Hosts 目录恢复或容器同步时需要替换或新增的挂载。
+**首次安装或从旧镜像升级时，请用所选部署模式的 Compose 创建或重建容器。** 单文件和父目录模式都需要把 NAS 的 `/etc` 只读挂载到 `/host/etc-check`，并设置 `HOSTS_VERIFY_PATH=/host/etc-check/hosts`。在 Container Station 手动创建容器时，请按部署模式填写挂载和环境变量。 [镜像启动参数](deploy/README.md#从镜像创建或升级容器)
 
 镜像固定为：
 
@@ -199,11 +200,11 @@ legacy-hosts-map.tsv
 
 ## 3. Container Station Compose
 
-在 QNAP **Container Station → 应用程序 → 创建** 中使用 [最新 QNAP Compose](deploy/qnap/compose-amd64.yaml) 的完整内容。
+在 QNAP **Container Station → 应用程序 → 创建** 中导入所选文件的完整内容。默认使用单文件挂载。如果 QNAP 重启或变更网络时会重新生成 Hosts，可选父目录恢复模式。 [默认 Compose](deploy/qnap/compose-amd64.yaml) · [恢复模式 Compose](deploy/qnap/compose-hosts-recovery.yaml)
 
 默认无需额外填写环境变量。
 
-如果需要覆盖，可使用：
+使用默认单文件配置时，可按需覆盖环境变量：
 
 ```env
 CFHOST_IMAGE=ghcr.io/zyk1172/qnap-cfst:cfhost-amd64
@@ -219,6 +220,7 @@ TZ=Asia/Shanghai
 
 ```text
 deploy/qnap/compose-amd64.yaml
+deploy/qnap/compose-hosts-recovery.yaml
 deploy/qnap/.env.amd64.example
 deploy/qnap/README-amd64.md
 ```
@@ -295,9 +297,9 @@ CFHost 会：
 
 ## Hosts 重启恢复与容器目标
 
-- QNAP 默认单文件挂载在系统替换文件后可能需要重建 CFHost。要在文件替换后自动恢复，请按 [QNAP 部署说明](deploy/qnap/README-amd64.md#可选目录挂载) 手动启用父目录挂载。**默认目录模式可写整个宿主机 `/etc`，启用前须信任镜像和 WebUI 访问者。**
-- 开启自动应用后，已成功应用的受管映射随 state.json 持久化，并镜像到 /data/hosts-last-applied.json；宿主机完整旧文件仍按原机制保存 hosts-backup-*。启动及每 30 秒检查当前 Hosts，恢复受管区块，不用旧的整份 Hosts 覆盖 NAS 系统记录，不重新测速或请求 Tracker。原地写入当前 inode，恢复前后比较文件描述符、当前路径、独立校验挂载及内容；系统若在恢复期间替换文件则拒绝继续写入或将旧备份覆盖新文件。系统自身重启时替换的 inode 不受 CFHost 控制，恢复保持的是重启后的当前 inode。
-- 首次升级应在宿主机仍有与 state.json 一致的映射时启动，或手动应用一次以建立恢复备份；手动清空、关闭自动应用后不会自动恢复旧映射。
+- 父目录模式通过目录访问 NAS 当前的 `/etc/hosts`，适用于系统可能重新生成 Hosts 的 QNAP。保留原 `/data`，启用自动应用，并确认存在已应用的规则备份。**以 `/etc` 为源目录时，容器拥有整个宿主机 `/etc` 的写权限。启用前须信任镜像并限制 WebUI 访问。** [启用与验证步骤](deploy/qnap/README-amd64.md#可选目录挂载)
+- CFHost 启动时及运行期间定期检查 Hosts，从 `/data/state.json` 恢复已应用的规则，`/data/hosts-last-applied.json` 记录该规则备份。恢复只更新受管区块，保留 NAS 当前记录的原始字节和 inode，恢复过程本身无需触发测速或 Tracker 探测。
+- 未建立规则备份时，先确认映射可用并成功应用一次。手动清空或关闭自动应用后，CFHost 不会在下次启动时还原旧规则。依赖服务仍需检查自己的文件绑定和实际解析。
 - 容器目标功能默认关闭。取消 Compose 中 Docker socket 挂载的注释，设置 CFHOST_DOCKER_TARGETS=1 并重建 CFHost（保留 /data）。**Docker socket 提供极高的宿主机权限，CFHost 没有内置认证，绝对不要公开 WebUI 或允许不可信用户访问。**
 - 在 WebUI 设置 → Hosts 与 Tracker → 容器 Hosts 管理中勾选目标并保存。目标须使用 Docker 独立 Hosts，支持 root exec、sh、cat、cmp、stat、base64、mktemp 和 `/proc/self/fd`；已显式挂载 Hosts 或其父目录的容器拒绝修改。无需挂载宿主机 Hosts；旧挂载需要先在目标容器配置中移除并按原配置重建一次。
 - 成功提交映射后即时尝试同步所选容器；周期检查负责启动、重启、重建及漂移恢复。每个容器独立报告结果，失败不撤销宿主机已提交结果。长任务期间检查延后。只有明确变化才写入；不重启目标容器。应用 DNS 缓存和既有连接不保证即时切换。
@@ -638,7 +640,7 @@ sudo docker compose --env-file .env -f compose.yaml pull
 sudo docker compose --env-file .env -f compose.yaml up -d
 ```
 
-使用 QNAP 专用配置时把 `-f` 改为 `compose-amd64.yaml`；图形项目使用其实际保存的文件名，并重新创建 / 更新应用。仅执行 `docker pull` 不会替换正在运行的容器。
+QNAP 单文件模式使用 `compose-amd64.yaml`，父目录模式使用 `compose-hosts-recovery.yaml`。图形项目在原应用中沿用所选部署模式更新镜像，保留原网络与数据目录。容器重建后核对 Hosts 绑定和依赖应用的解析。仅执行 `docker pull` 不会替换正在运行的容器。
 
 数据与状态保存在 `/data` 对应的 NAS 挂载目录。保留挂载目录并不会免除备份需求；不要删除包含数据的图形项目目录。恢复旧版本时还需要与旧版本匹配的数据备份，本项目不保证跨版本降级兼容。
 

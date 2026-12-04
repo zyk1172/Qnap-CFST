@@ -121,13 +121,7 @@ func renderContainerHosts(current string, mappings map[string]string) (string, e
 	if err := validateManagedMarkers(current); err != nil { return "", err }
 	base, _, err := clearCFHostBlocks(current)
 	if err != nil { return "", err }
-	if len(mappings) == 0 { return base, nil }
-	block, err := renderHosts("", mappings)
-	if err != nil { return "", err }
-	start := strings.Index(block, hostsBegin)
-	if start < 0 { return "", fmt.Errorf("managed block missing") }
-	if len(base)>0 && base[len(base)-1]!='\n' { base += "\n" }
-	return base + block[start:], nil
+	return appendManagedHosts(base, mappings)
 }
 
 func updateContainerHosts(ctx context.Context, id string, mappings map[string]string) error {

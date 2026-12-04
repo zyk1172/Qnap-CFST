@@ -1,0 +1,20 @@
+services:
+  cfhost:
+    image: ${CFHOST_IMAGE:-ghcr.io/zyk1172/qnap-cfst:cfhost}
+    container_name: cfhost
+    hostname: cfhost
+    restart: unless-stopped
+    ports:
+      - "${CFHOST_PORT:-9876}:8080"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      DATA_DIR: /data
+      HOSTS_PATH: /host/etc/hosts
+      HOSTS_VERIFY_PATH: /host/etc-check/hosts
+      CFHOST_HOST_DIRECTORY: "1"
+    volumes:
+      - ${CFHOST_DATA_DIR:-/share/Container/cfhost/data}:/data
+      # Opt-in: CFHost can write to the entire source directory.
+      - ${CFHOST_HOSTS_DIR:-/etc}:/host/etc:rw
+      - ${CFHOST_HOSTS_DIR:-/etc}:/host/etc-check:ro
+    stop_grace_period: 15s

@@ -69,10 +69,9 @@ func validateManagedMarkers(content string) error {
 func stripManagedBlocks(content string) (string, error) {
 	if err := validateManagedMarkers(content); err != nil { return "", err }
 	pairs := managedMarkerPairs()
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	out := make([]string, 0, len(lines))
+	var out strings.Builder
 	activeEnd := ""
-	for _, line := range lines {
+	for _, line := range strings.SplitAfter(content, "\n") {
 		s := strings.TrimSpace(line)
 		if activeEnd != "" {
 			if s == activeEnd { activeEnd = "" }
@@ -82,38 +81,43 @@ func stripManagedBlocks(content string) (string, error) {
 			activeEnd = end
 			continue
 		}
-		out = append(out, line)
+		out.WriteString(line)
 	}
-	return strings.Join(out, "\n"), nil
-}
-
-func canonicalUnmanaged(content string) (string, error) {
-	s, err := stripManagedBlocks(content)
-	if err != nil { return "", err }
-	lines := strings.Split(s, "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" { lines = lines[:len(lines)-1] }
-	return strings.Join(lines, "\n"), nil
+	return out.String(), nil
 }
 
 func renderHosts(existing string, mappings map[string]string) (string, error) {
 	base, err := stripManagedBlocks(existing)
 	if err != nil { return "", err }
-	out := strings.Split(base, "\n")
-	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" { out = out[:len(out)-1] }
-	if len(mappings) > 0 {
-		out = append(out, "", hostsBegin)
-		hosts := make([]string, 0, len(mappings))
-		for host, ip := range mappings {
-			if err := validateDomainHost(host); err != nil { return "", err }
-			if net.ParseIP(ip) == nil { return "", fmt.Errorf("invalid mapping IP for %s: %s", host, ip) }
-			hosts = append(hosts, host)
-		}
-		sort.Strings(hosts)
-		for _, host := range hosts { out = append(out, mappings[host]+" "+host) }
-		out = append(out, hostsEnd)
+	return appendManagedHosts(base, mappings)
+}
+
+func appendManagedHosts(base string, mappings map[string]string) (string, error) {
+	if len(mappings) == 0 {
+		return base, nil
 	}
-	out = append(out, "")
-	return strings.Join(out, "\n"), nil
+	hosts := make([]string, 0, len(mappings))
+	for host, ip := range mappings {
+		if err := validateDomainHost(host); err != nil {
+			return "", err
+		}
+		if net.ParseIP(ip) == nil {
+			return "", fmt.Errorf("invalid mapping IP for %s: %s", host, ip)
+		}
+		hosts = append(hosts, host)
+	}
+	sort.Strings(hosts)
+	var out strings.Builder
+	out.WriteString(base)
+	if base != "" && !strings.HasSuffix(base, "\n") {
+		out.WriteByte('\n')
+	}
+	out.WriteString(hostsBegin + "\n")
+	for _, host := range hosts {
+		out.WriteString(mappings[host] + " " + host + "\n")
+	}
+	out.WriteString(hostsEnd + "\n")
+	return out.String(), nil
 }
 
 // The comparison path must come from a directory bind: a second file bind can
@@ -140,10 +144,13 @@ func (a *App) stageApplyMappings(cfg Config, mappings map[string]string) (hostsS
 	stage, err := a.stageHostsUpdate(cfg, func(current string) (string, error) {
 		rendered, err := renderHosts(current, mappings)
 		if err != nil { return "", err }
-		before, err := canonicalUnmanaged(current)
+		before, err := stripManagedBlocks(current)
 		if err != nil { return "", err }
-		after, err := canonicalUnmanaged(rendered)
+		after, err := stripManagedBlocks(rendered)
 		if err != nil { return "", err }
+		if len(mappings) > 0 && before != "" && !strings.HasSuffix(before, "\n") {
+			before += "\n"
+		}
 		if before != after { return "", errors.New("unmanaged Hosts content changed") }
 		return rendered, nil
 	})
