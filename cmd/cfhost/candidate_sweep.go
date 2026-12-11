@@ -84,6 +84,14 @@ func (a *App) cachedCandidatesRemaining(host string) int {
 	return a.state.CandidateSweeps[host].Remaining
 }
 
+func (a *App) reopenExhaustedCandidateSweep(host string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if sweep, exists := a.state.CandidateSweeps[host]; exists && sweep.Remaining == 0 {
+		delete(a.state.CandidateSweeps, host)
+	}
+}
+
 func (a *App) candidateOutcome(h DomainHealth, passed bool, detail string, now time.Time, cfg Config, host string) DomainHealth {
 	if !passed && a.cachedCandidatesRemaining(host) > 0 && failureNeedsCandidates(detail) {
 		// A bounded batch ending is not proof that the whole candidate pool failed.

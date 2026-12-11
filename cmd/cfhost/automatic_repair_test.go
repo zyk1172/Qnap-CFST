@@ -137,6 +137,54 @@ func TestAutomaticCancellationDoesNotRecordInterruptedCandidate(t *testing.T) {
 	}
 }
 
+func TestAutomaticRepairRetriesExhaustedCandidatesAfterBackoff(t *testing.T) {
+	a, cfg := prepareAutomaticApp(t)
+	domain := Domain{Host: "retry.example", Class: "latency", Mode: "http", Enabled: true}
+	cfg.Domains = []Domain{domain}
+	cfg.Repair.FailureThreshold = 2
+	a.config = cfg
+	const oldIP, fallbackIP = "104.16.0.1", "104.16.0.2"
+	a.state.Mappings[domain.Host] = oldIP
+	a.state.Candidates = []Candidate{{IP: fallbackIP, ObservedAt: time.Now().Format(time.RFC3339)}}
+	calls := []string{}
+	fallbackRecovered := false
+	probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+		calls = append(calls, ip)
+		if ip == fallbackIP && fallbackRecovered {
+			return true, "HTTP 200"
+		}
+		return false, "connection failed"
+	}
+	run := func(app *App) {
+		t.Helper()
+		if err := app.runAutomaticRepairWithPolicy(context.Background(), cfg, shortAutomaticPolicy(), probe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(a)
+	if len(calls) != 2 || a.state.DomainHealth[domain.Host].FailureStreak != 1 ||
+		a.cachedCandidatesRemaining(domain.Host) != 0 || a.state.CandidateRefresh.Requested {
+		t.Fatalf("expected one failed sweep with a backoff, got calls=%v state=%+v", calls, a.state.DomainHealth[domain.Host])
+	}
+
+	restarted := &App{config: cfg, dataDir: a.dataDir}
+	restarted.loadState()
+	fallbackRecovered = true
+	run(restarted)
+	if len(calls) != 2 {
+		t.Fatalf("probed again before domain backoff expired: %v", calls)
+	}
+	health := restarted.state.DomainHealth[domain.Host]
+	health.NextCheck = time.Now().Add(-time.Second).Format(time.RFC3339)
+	restarted.state.DomainHealth[domain.Host] = health
+	run(restarted)
+	if len(calls) != 4 || calls[3] != fallbackIP || restarted.state.Mappings[domain.Host] != fallbackIP ||
+		restarted.state.DomainHealth[domain.Host].FailureStreak != 0 || restarted.state.CandidateRefresh.Requested {
+		t.Fatalf("recovered candidate was not applied from the existing pool: calls=%v mapping=%s health=%+v",
+			calls, restarted.state.Mappings[domain.Host], restarted.state.DomainHealth[domain.Host])
+	}
+}
+
 func TestAutomaticAuthenticationFailureSkipsCandidateScanAndKeepsPause(t *testing.T) {
 	a, cfg := prepareAutomaticApp(t)
 	cfg.Domains = []Domain{{Host: "auth.example", Class: "latency", Mode: "http", Enabled: true}, {Host: "paused.example", Class: "latency", Mode: "http", Enabled: true}}
