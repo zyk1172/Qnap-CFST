@@ -318,6 +318,9 @@ func (a *App) runAutomaticRepairWithPolicy(ctx context.Context, cfg Config, poli
 			continue
 		}
 		if !exists {
+			// Once backoff permits a new sweep, retest previously exhausted
+			// candidates. Their old failures may predate a network recovery.
+			a.reopenExhaustedCandidateSweep(d.Host)
 			work[d.Host] = AutomaticDomainWork{Key: key, CurrentIP: current[d.Host], SkipIP: current[d.Host], Candidates: optimizing}
 			if optimizing {
 				w := work[d.Host]
