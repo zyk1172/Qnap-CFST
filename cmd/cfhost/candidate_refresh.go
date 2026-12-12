@@ -83,7 +83,7 @@ func (a *App) startCandidateRefresh(now time.Time) bool {
 	cfg := a.snapshotConfig()
 	a.mu.RLock()
 	r := a.state.CandidateRefresh
-	busy := a.state.Running
+	busy := a.state.Running || len(a.state.ManualQueue) > 0
 	a.mu.RUnlock()
 	if !r.Requested || r.Running || busy || (!cfg.AutoRepair && !(r.Optimize && cfg.Optimize.ScheduledFull)) {
 		return false
@@ -118,7 +118,7 @@ func (a *App) startCandidateRefresh(now time.Time) bool {
 	if !cfg.Optimize.ScheduledFull {
 		r.Optimize = false
 	}
-	if !r.Requested || r.Running || a.state.Running || now.Before(cfstNextAllowedAt(a.state, cfg, now)) {
+	if !r.Requested || r.Running || a.state.Running || len(a.state.ManualQueue) > 0 || now.Before(cfstNextAllowedAt(a.state, cfg, now)) {
 		a.mu.Unlock()
 		return false
 	}

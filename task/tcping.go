@@ -3,6 +3,7 @@ package task
 import (
 	"fmt"
 	"net"
+	"os"
 	"sort"
 	"strconv"
 	"sync"
@@ -26,12 +27,14 @@ var (
 )
 
 type Ping struct {
-	wg      *sync.WaitGroup
-	m       *sync.Mutex
-	ips     []*net.IPAddr
-	csv     utils.PingDelaySet
-	control chan bool
-	bar     *utils.Bar
+	wg             *sync.WaitGroup
+	m              *sync.Mutex
+	ips            []*net.IPAddr
+	csv            utils.PingDelaySet
+	completed      int
+	reportProgress bool
+	control        chan bool
+	bar            *utils.Bar
 }
 
 func checkPingDefault() {
@@ -50,18 +53,22 @@ func NewPing() *Ping {
 	checkPingDefault()
 	ips := loadIPRanges()
 	return &Ping{
-		wg:      &sync.WaitGroup{},
-		m:       &sync.Mutex{},
-		ips:     ips,
-		csv:     make(utils.PingDelaySet, 0),
-		control: make(chan bool, Routines),
-		bar:     utils.NewBar(len(ips), "可用:", ""),
+		wg:             &sync.WaitGroup{},
+		m:              &sync.Mutex{},
+		ips:            ips,
+		reportProgress: os.Getenv("CFST_PROGRESS") == "1",
+		csv:            make(utils.PingDelaySet, 0),
+		control:        make(chan bool, Routines),
+		bar:            utils.NewBar(len(ips), "可用:", ""),
 	}
 }
 
 func (p *Ping) Run() utils.PingDelaySet {
 	if len(p.ips) == 0 {
 		return p.csv
+	}
+	if p.reportProgress {
+		fmt.Printf("CFST_PROGRESS latency 0 %d\n", len(p.ips))
 	}
 	if Httping {
 		utils.Cyan.Printf("开始延迟测速（模式：HTTP, 端口：%d, 范围：%v ~ %v ms, 丢包：%.2f)\n", TCPPort, utils.InputMinDelay.Milliseconds(), utils.InputMaxDelay.Milliseconds(), utils.InputMaxLossRate)
@@ -134,6 +141,10 @@ func (p *Ping) tcpingHandler(ip *net.IPAddr) {
 			Delay:    totalDlay / time.Duration(recv),
 			Colo:     colo,
 		}})
+	}
+	p.completed++
+	if p.reportProgress && (p.completed%100 == 0 || p.completed == len(p.ips)) {
+		fmt.Printf("CFST_PROGRESS latency %d %d\n", p.completed, len(p.ips))
 	}
 	p.bar.Grow(1, strconv.Itoa(len(p.csv)))
 }

@@ -30,7 +30,9 @@ func copyStatuses(in map[string]string) map[string]string {
 // reselects mappings for unrelated domains. Direct followers inherit the target's
 // final mapping without independent candidate selection or verification.
 func (a *App) runDomainMaintenance(ctx context.Context, cfg Config, host string) error {
-	cfg = manualConfig(ctx, cfg)
+	if isManualOperation(ctx) {
+		return a.enqueueManual(ctx, cfg, "maintain", host)
+	}
 	if err := a.preflightMaintenanceHosts(cfg, time.Now(), true); err != nil { return err }
 	d, ok := configuredDomain(cfg, host)
 	if !ok {
@@ -42,7 +44,7 @@ func (a *App) runDomainMaintenance(ctx context.Context, cfg Config, host string)
 	a.mu.RLock()
 	paused := maintenancePaused(d, a.state.DomainHealth)
 	a.mu.RUnlock()
-	if paused && !isManualOperation(ctx) { return fmt.Errorf("domain maintenance is paused: %s; resume it first", d.Host) }
+	if paused { return fmt.Errorf("domain maintenance is paused: %s; resume it first", d.Host) }
 	if isFollowDomain(d) {
 		a.setJobProgress("同步跟随", d.Host+" ← "+d.Follow, 1, 1, 0, 0)
 		a.mu.RLock()
@@ -62,7 +64,6 @@ func (a *App) runDomainMaintenance(ctx context.Context, cfg Config, host string)
 
 	scopeCfg := cfg
 	scopeCfg.Domains = []Domain{d}
-	a.resetManualSweeps(ctx, scopeCfg)
 	a.setJobProgress("读取样本", d.Host, 1, 6, 0, 0)
 	samples := a.loadSamples(ctx, scopeCfg)
 	downloaderFailures := a.evaluateTransmissionTrackerKeepaliveForTargets(ctx, cfg, samples, map[string]bool{d.Host: true})
@@ -237,73 +238,5 @@ func (a *App) startDomainMaintenance(host string) (bool, error) {
 		return false, fmt.Errorf("domain is disabled: %s", d.Host)
 	}
 
-	a.mu.Lock()
-	if a.state.Running {
-		a.mu.Unlock()
-		return false, nil
-	}
-	a.state.Running = true
-	a.state.CurrentJob = "maintain"
-	a.state.CurrentDomain = d.Host
-	a.state.Progress = initialJobProgress("maintain")
-	a.state.LastError = ""
-	mappingsBefore := len(a.state.Mappings)
-	refreshBefore := a.state.LastRefresh
-	a.mu.Unlock()
-
-	go func() {
-		started := time.Now()
-		cfg := a.snapshotConfig()
-		ctx := withManualOperation(context.Background())
-
-		a.appendLog("maintain started: %s", d.Host)
-		err := a.runDomainMaintenance(ctx, cfg, d.Host)
-		finished := time.Now()
-		now := finished.Format(time.RFC3339)
-
-		a.mu.Lock()
-		a.state.Running = false
-		a.state.CurrentJob = ""
-		a.state.CurrentDomain = ""
-		a.state.Progress = JobProgress{}
-		a.state.LastRun = now
-		if err != nil {
-			a.state.LastError = err.Error()
-		} else {
-			a.state.LastSuccess = now
-			a.state.LastError = ""
-		}
-		record := RunRecord{
-			Kind:           "maintain",
-			TargetDomain:   d.Host,
-			StartedAt:      started.Format(time.RFC3339),
-			FinishedAt:     now,
-			DurationMS:     finished.Sub(started).Milliseconds(),
-			Success:        err == nil,
-			MappingsBefore: mappingsBefore,
-			MappingsAfter:  len(a.state.Mappings),
-			CandidateCount: len(a.state.Candidates),
-			FullRefresh:    a.state.LastRefresh != refreshBefore,
-		}
-		if _, mapped := a.state.Mappings[d.Host]; !mapped {
-			record.UnresolvedCount = 1
-			record.UnresolvedDomains = []string{d.Host}
-		}
-		if err != nil {
-			record.Error = err.Error()
-		}
-		a.state.History = append(a.state.History, record)
-		if len(a.state.History) > 200 {
-			a.state.History = a.state.History[len(a.state.History)-200:]
-		}
-		a.mu.Unlock()
-
-		if err != nil {
-			a.appendLog("maintain failed: %s · %v", d.Host, err)
-		} else {
-			a.appendLog("maintain finished: %s", d.Host)
-		}
-		a.persistState()
-	}()
-	return true, nil
+	return a.startJobWithOrigin("maintain",true,d.Host),nil
 }

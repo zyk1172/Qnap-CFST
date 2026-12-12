@@ -71,12 +71,13 @@ printf 'ip,sent,received,loss,delay,speed,colo\n104.16.0.1,4,4,0,20,30,SIN\n' > 
 	}
 }
 
-func TestManualRepairBypassesDomainPauseRetryAndCandidateBatch(t *testing.T) {
+func TestManualRepairBypassesDomainPauseAndReopensBoundedBatch(t *testing.T) {
 	a, cfg := newRegressionApp(t)
 	cfg.Domains = []Domain{{Host: "manual.example", Enabled: true, Class: "normal", Mode: "http"}}
 	a.state.Mappings = map[string]string{"manual.example": "104.16.0.1"}
 	a.state.DomainHealth["manual.example"] = DomainHealth{FailureStreak: 131, NextCheck: time.Now().Add(12 * time.Hour).Format(time.RFC3339)}
 	a.state.Candidates = []Candidate{{IP: "104.16.0.2", DelayMS: 10, SpeedMB: 20, ObservedAt: time.Now().Format(time.RFC3339)}}
+	a.config = cfg
 	if err := a.runSmartRepair(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -96,9 +97,9 @@ func TestManualRepairBypassesDomainPauseRetryAndCandidateBatch(t *testing.T) {
 	all := []Candidate{{IP: "104.16.0.3"}, {IP: "104.16.0.4"}, {IP: "104.16.0.5"}}
 	a.candidateBatch(all, d, "", cfg)
 	a.recordCandidateAttempt(d.Host, all[0], false)
-	a.resetManualSweeps(ctx, cfg)
-	if got := a.candidateBatch(all, d, "", manualConfig(ctx, cfg)); len(got) != 3 {
-		t.Fatal("manual verification retained previous failures or batch limit")
+	a.resetManualSweeps(map[string]bool{d.Host: true})
+	if got := a.candidateBatch(all, d, "", cfg); len(got) != 1 || got[0].IP != all[0].IP {
+		t.Fatal("manual verification did not reopen the first bounded batch")
 	}
 	if got := manualAnnounceIDs(ctx, []int{1, 1, 2}); len(got) != 2 {
 		t.Fatal("manual RPC targets not unique")

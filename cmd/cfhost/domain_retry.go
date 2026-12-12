@@ -77,8 +77,9 @@ func repairCandidates(cached []Candidate, mappings map[string]string, cfg Config
 		}
 	}
 	sort.Strings(ips)
-	if len(ips) > 100 {
-		ips = ips[:100]
+	_, fallbackLimit := candidatePoolLimits(cfg)
+	if len(ips) > fallbackLimit {
+		ips = ips[:fallbackLimit]
 	}
 	for _, ip := range ips {
 		out = append(out, Candidate{IP: ip, LatencyOnly: true, mappingFallback: true})
@@ -109,20 +110,70 @@ func domainFailureClass(detail string) string {
 func (a *App) storeCandidates(candidates []Candidate, cfg Config) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	seen := map[string]bool{}
 	merged := append([]Candidate(nil), candidates...)
-	for _, c := range merged {
+	merged = append(merged, freshCandidates(a.state.Candidates, time.Duration(cfg.Repair.CandidateTTLMinutes)*time.Minute, time.Now())...)
+	a.state.Candidates = compactCandidates(merged, cfg)
+}
+
+// Keep measured addresses and a small independent reserve for verified latency
+// domains. Sorting within each tier retains the strategy's preferred evidence.
+func compactCandidates(all []Candidate, cfg Config) []Candidate {
+	measuredLimit, spares := candidatePoolLimits(cfg)
+	var measured, latency []Candidate
+	// CFST's bandwidth file precedes the latency file for the same scan.
+	// A newer scan likewise precedes retained evidence from older scans.
+	seen := make(map[string]bool, len(all))
+	for _, c := range all {
+		if seen[c.IP] {
+			continue
+		}
 		seen[c.IP] = true
-	}
-	for _, c := range freshCandidates(a.state.Candidates, time.Duration(cfg.Repair.CandidateTTLMinutes)*time.Minute, time.Now()) {
-		if !seen[c.IP] {
-			merged = append(merged, c)
-			seen[c.IP] = true
+		if c.LatencyOnly || c.SpeedMB <= 0 {
+			c.LatencyOnly = true
+			latency = append(latency, c)
+		} else {
+			measured = append(measured, c)
 		}
 	}
-	merged = rankCandidates(merged)
-	if len(merged) > 200 {
-		merged = merged[:200]
+	selectFresh := func(pool []Candidate, class string, limit int) []Candidate {
+		pool = rankCandidatesForClass(pool, class)
+		sort.SliceStable(pool, func(i, j int) bool {
+			if pool[i].ObservedAt == pool[j].ObservedAt {
+				return false
+			}
+			left, _ := time.Parse(time.RFC3339Nano, pool[i].ObservedAt)
+			right, _ := time.Parse(time.RFC3339Nano, pool[j].ObservedAt)
+			return left.After(right)
+		})
+		if len(pool) > limit {
+			pool = pool[:limit]
+		}
+		return pool
 	}
-	a.state.Candidates = merged
+	measured = selectFresh(measured, "bandwidth", measuredLimit)
+	if spares > 200-len(measured) {
+		spares = 200 - len(measured)
+	}
+	return rankCandidates(append(measured, selectFresh(latency, "latency", spares)...))
+}
+
+func candidatePoolLimits(cfg Config) (int, int) {
+	measuredLimit := cfg.CFST.DownloadCount
+	if measuredLimit < cfg.Repair.CandidateMinCount {
+		measuredLimit = cfg.Repair.CandidateMinCount
+	}
+	if measuredLimit < 1 {
+		measuredLimit = 20
+	}
+	if measuredLimit > 200 {
+		measuredLimit = 200
+	}
+	spares := cfg.Repair.CandidateMinCount
+	if spares < 8 {
+		spares = 8
+	}
+	if spares > 200 {
+		spares = 200
+	}
+	return measuredLimit, spares
 }

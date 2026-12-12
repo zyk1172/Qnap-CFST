@@ -10,6 +10,8 @@ type TrackerSampleRuntime struct {
 	Available bool   `json:"available"`
 	Source    string `json:"source,omitempty"`
 	Tested    bool   `json:"tested"`
+	Reachable bool   `json:"reachable,omitempty"`
+	Announce  string `json:"announce,omitempty"`
 	Passed    bool   `json:"passed"`
 	Detail    string `json:"detail,omitempty"`
 	LastTest  string `json:"lastTest,omitempty"`
@@ -94,6 +96,8 @@ func (a *App) updateTrackerSampleInventory(cfg Config, manual, auto map[string]T
 		st.Source = source
 		if !st.Available {
 			st.Tested = false
+			st.Reachable = false
+			st.Announce = ""
 			st.Passed = false
 			st.Detail = ""
 			st.LastTest = ""
@@ -117,6 +121,8 @@ func (a *App) markTrackerSamplesPending(domains []string) {
 			continue
 		}
 		st.Tested = false
+		st.Reachable = false
+		st.Announce = ""
 		st.Passed = false
 		st.Detail = "已获取，等待维护验证"
 		st.LastTest = ""
@@ -125,6 +131,10 @@ func (a *App) markTrackerSamplesPending(domains []string) {
 }
 
 func (a *App) recordTrackerSampleTest(cfg Config, d Domain, ok bool, detail string) {
+	a.recordTrackerVerdict(cfg, d, trackerProbeVerdict{Reachable: ok, Accepted: ok && strings.HasPrefix(detail, "announce accepted"), Detail: detail})
+}
+
+func (a *App) recordTrackerVerdict(cfg Config, d Domain, v trackerProbeVerdict) {
 	if d.Mode != "tracker" || d.Class == "normal" || isFollowDomain(d) || !cfg.Tracker.RealAnnounce {
 		return
 	}
@@ -136,32 +146,43 @@ func (a *App) recordTrackerSampleTest(cfg Config, d Domain, ok bool, detail stri
 	st := a.state.TrackerSamples[d.Host]
 	st.Available = true
 	st.Tested = true
-	st.Passed = ok
-	st.Detail = strings.TrimSpace(detail)
+	st.Reachable = v.Reachable
+	st.Passed = v.Accepted
+	st.Announce = ""
+	switch {
+	case v.Accepted:
+		st.Announce = "accepted"
+	case v.Reason != "":
+		st.Announce = "rejected"
+	case v.Reachable:
+		st.Announce = "unconfirmed"
+	}
+	st.Detail = strings.TrimSpace(v.Detail)
 	st.LastTest = time.Now().Format(time.RFC3339)
 	a.state.TrackerSamples[d.Host] = st
 }
 
 func (a *App) verifyDomain(ctx context.Context, d Domain, ip string, cfg Config, samples map[string]TrackerSample) (bool, string) {
-	ok, detail := verifyConfiguredDomain(ctx, d, ip, cfg, samples)
-	a.recordHTTPProbe(d, ok, detail)
-	if d.Mode == "tracker" && d.Class != "normal" && !isFollowDomain(d) && cfg.Tracker.RealAnnounce {
-		if detail == "tracker sample missing" {
+	if d.Mode == "tracker" && !normalModeSkipsVerification(d) && !isFollowDomain(d) && cfg.Tracker.RealAnnounce {
+		sample, ok := samples[d.Host]
+		if !ok {
 			a.mu.Lock()
-			st := a.state.TrackerSamples[d.Host]
-			st.Available = false
-			st.Tested = false
-			st.Passed = false
-			st.Detail = detail
-			st.LastTest = ""
 			if a.state.TrackerSamples == nil {
 				a.state.TrackerSamples = map[string]TrackerSampleRuntime{}
 			}
-			a.state.TrackerSamples[d.Host] = st
+			a.state.TrackerSamples[d.Host] = TrackerSampleRuntime{Detail: "tracker sample missing"}
 			a.mu.Unlock()
-		} else {
-			a.recordTrackerSampleTest(cfg, d, ok, detail)
+			return false, "tracker sample missing"
 		}
+		v := verifyTrackerAnnounce(ctx, d, ip, sample, cfg)
+		if ctx.Err() == nil {
+			a.recordTrackerVerdict(cfg, d, v)
+		}
+		return v.Reachable, v.Detail
+	}
+	ok, detail := verifyConfiguredDomain(ctx, d, ip, cfg, samples)
+	if ctx.Err() == nil {
+		a.recordHTTPProbe(d, ok, detail)
 	}
 	return ok, detail
 }

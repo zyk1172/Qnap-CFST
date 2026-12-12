@@ -665,7 +665,7 @@ func (a *App) trackerSamplePassInfo(domain string) (bool, string) {
 	if !ok {
 		return false, ""
 	}
-	return sample.Tested && sample.Passed, sample.LastTest
+	return sample.Tested && (sample.Reachable || sample.Passed), sample.LastTest
 }
 
 func copyTrackerKeepalive(in map[string]TrackerKeepaliveRuntime) map[string]TrackerKeepaliveRuntime {
@@ -990,7 +990,7 @@ func (a *App) trackerKeepalivePostRepairTargets(cfg Config, samples map[string]T
 			continue
 		}
 		sample := a.state.TrackerSamples[d.Host]
-		if !sample.Tested || !sample.Passed {
+		if !sample.Tested || !(sample.Reachable || sample.Passed) {
 			continue
 		}
 		state := a.state.TrackerKeepalive[d.Host]

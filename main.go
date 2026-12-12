@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/XIU2/CloudflareSpeedTest/task"
@@ -141,11 +142,18 @@ func main() {
 	pingData := task.NewPing().Run().FilterDelay().FilterLossRate()
 	// Preserve a bounded latency-only pool before download tests mutate it.
 	if latencyOutput != "" && len(pingData) > 0 {
-  output := utils.Output
-  utils.Output = latencyOutput
-  limit := len(pingData); if limit > 100 { limit = 100 }
-  utils.ExportCsv(pingData[:limit])
-  utils.Output = output
+		output := utils.Output
+		utils.Output = latencyOutput
+		maxCount, err := strconv.Atoi(os.Getenv("CFST_LATENCY_LIMIT"))
+		if err != nil || maxCount < 1 || maxCount > 200 {
+			maxCount = 100
+		}
+		limit := len(pingData)
+		if limit > maxCount {
+			limit = maxCount
+		}
+		utils.ExportCsv(pingData[:limit])
+		utils.Output = output
 	}
 	// 开始下载测速
 	speedData := task.TestDownloadSpeed(pingData)

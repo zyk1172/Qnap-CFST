@@ -8,6 +8,7 @@ import (
 )
 
 type CFSTScheduleRuntime struct {
+	Progress string `json:"progress,omitempty"`
 	Source        string `json:"source,omitempty"`
 	LastAttempt   string `json:"lastAttempt,omitempty"`
 	NextAllowedAt string `json:"nextAllowedAt,omitempty"`

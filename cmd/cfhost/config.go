@@ -184,7 +184,7 @@ func defaultConfig() Config {
 		},
 		Verify: VerifyConfig{
 			HTTPRetries:    2,
-			CandidateLimit: 10,
+			CandidateLimit: 3,
 			StrictHTTP:     true,
 			MinBodyBytes:   512,
 			MaxRedirects:   3,
@@ -280,7 +280,7 @@ func normalizeConfig(c *Config) error {
 	if c.Repair.RefreshMaxBackoffMinutes < c.Repair.RefreshCooldownMinutes { c.Repair.RefreshMaxBackoffMinutes = c.Repair.RefreshCooldownMinutes }
 
 	if c.Verify.HTTPRetries < 1 { c.Verify.HTTPRetries = 2 }
-	if c.Verify.CandidateLimit < 1 { c.Verify.CandidateLimit = 10 }
+	if c.Verify.CandidateLimit < 1 { c.Verify.CandidateLimit = 3 }
 	if c.Verify.MinBodyBytes < 0 { c.Verify.MinBodyBytes = 0 }
 	if c.Verify.MaxRedirects < 0 { c.Verify.MaxRedirects = 0 }
 	if c.Verify.BlockPatterns == "" { c.Verify.BlockPatterns = defaultConfig().Verify.BlockPatterns }

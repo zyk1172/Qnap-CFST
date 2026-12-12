@@ -344,7 +344,7 @@ func TestDomainTableShowsTrackerSampleStateAndMaintenance(t *testing.T) {
 			t.Fatalf("domain table missing %q", want)
 		}
 	}
-	for _, want := range []string{"CFHost 待探测", "CFHost 探测通过", "CFHost 探测失败", "探测样本未获取"} {
+	for _, want := range []string{"CFHost 待探测", "Tracker 已接受汇报", "候选可达，汇报被拒", "CFHost 探测失败", "探测样本未获取"} {
 		if !strings.Contains(coreJS, want) {
 			t.Fatalf("sample status helper missing %q", want)
 		}

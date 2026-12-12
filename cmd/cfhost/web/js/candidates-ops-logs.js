@@ -122,7 +122,11 @@ function automaticMaintenanceInfo() {
   const refresh = store.state.candidateRefresh || {}
   const pending = Object.keys(repair.pending || {}).length
   const ready = (refresh.readyTargets || []).length
-  return infoLine('自动验证结果', `通过 ${Number(repair.passed) || 0} · 失败 ${Number(repair.failed) || 0} · 未完成 ${pending}`) +
+  const manual = store.state.manualQueue?.[0]
+  const manualRemaining = Object.keys(manual?.pending || {}).length + (manual?.refreshTargets || []).length
+  return (manual ? infoLine('手动维护', `${manualRemaining} 个域名待处理 · ${manual.nextCheck ? fmtTime(manual.nextCheck) : '正在准备'}`, 'info') : '') +
+    (store.state.cfstSchedule?.progress ? infoLine('测速进度', store.state.cfstSchedule.progress) : '') +
+    infoLine('自动验证结果', `通过 ${Number(repair.passed) || 0} · 失败 ${Number(repair.failed) || 0} · 未完成 ${pending}`) +
     (pending ? infoLine('未完成任务续跑', fmtTime(repair.nextCheck), 'warning') : '') +
     (ready ? infoLine('新候选待验证', `${ready} 个域名等待修复`) : '') +
     (refresh.running ? infoLine('候选生成', '运行中；域名维护独立执行', 'info') : refresh.requested ? infoLine('候选生成', `已排队 · 最早测速 ${fmtTime(store.state.cfstSchedule?.nextAllowedAt)}`, 'warning') : '')

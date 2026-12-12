@@ -221,6 +221,7 @@ function pageRefreshSignature(page = store.page, state = store.state) {
       domainStatus: state.domainStatus,
       domainHealth: state.domainHealth,
       candidateSweeps: state.candidateSweeps,
+      manualQueue: state.manualQueue,
       maintenancePaused: state.maintenancePaused,
       httpProbe: state.httpProbe,
       trackerSamples: state.trackerSamples,
@@ -230,6 +231,7 @@ function pageRefreshSignature(page = store.page, state = store.state) {
     break
   case 'candidates':
     snapshot = {
+      manualQueue: state.manualQueue,
       candidateRefresh: state.candidateRefresh,
       candidates: state.candidates,
       cfstRateLimit: state.cfstRateLimit,
@@ -244,6 +246,7 @@ function pageRefreshSignature(page = store.page, state = store.state) {
   case 'operations':
     snapshot = {
       automaticRepair: state.automaticRepair,
+      manualQueue: state.manualQueue,
       candidateRefresh: state.candidateRefresh,
       hostsBinding: state.hostsBinding,
       hostsMaintenance: state.hostsMaintenance,
@@ -525,8 +528,11 @@ function trackerSampleMeta(domain) {
   }
 
   const testedAt = sample.lastTest ? ` · ${fmtTime(sample.lastTest, true)}` : ''
+  if (sample.reachable && !sample.passed) {
+    return { label: sample.announce === 'rejected' ? '候选可达，汇报被拒' : '候选可达，汇报未确认', variant: 'warning', detail: `${source}${testedAt} · ${sample.detail || ''}` }
+  }
   if (sample.passed) {
-    return { label: 'CFHost 探测通过', variant: 'success', detail: `${source}${testedAt}${sample.detail ? ` · ${sample.detail}` : ''}` }
+    return { label: 'Tracker 已接受汇报', variant: 'success', detail: `${source}${testedAt}${sample.detail ? ` · ${sample.detail}` : ''}` }
   }
   return { label: 'CFHost 探测失败', variant: 'danger', detail: `${source}${testedAt}${sample.detail ? ` · ${sample.detail}` : ''}` }
 }

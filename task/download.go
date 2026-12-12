@@ -77,8 +77,15 @@ func TestDownloadSpeed(ipSet utils.PingDelaySet) (speedSet utils.DownloadSpeedSe
 		bar_b += " "
 	}
 	bar := utils.NewBar(TestCount, bar_b, "")
+	reportProgress := os.Getenv("CFST_PROGRESS") == "1"
+	if reportProgress {
+		fmt.Printf("CFST_PROGRESS download 0 %d\n", testNum)
+	}
 	for i := 0; i < testNum; i++ {
 		speed, colo, rateLimited := downloadHandler(ipSet[i].IP)
+		if reportProgress {
+			fmt.Printf("CFST_PROGRESS download %d %d\n", i+1, testNum)
+		}
 		ipSet[i].DownloadSpeed = speed
 		if ipSet[i].Colo == "" { // 只有当 Colo 是空的时候，才写入，否则代表之前是 httping 测速并获取过了
 			ipSet[i].Colo = colo
@@ -96,7 +103,7 @@ func TestDownloadSpeed(ipSet utils.PingDelaySet) (speedSet utils.DownloadSpeedSe
 		}
 	}
 	bar.Done()
-	if MinSpeed == 0.00 { // 如果没有指定下载速度下限，则直接返回所有测速数据
+	if MinSpeed == 0.00 && os.Getenv("CFST_MAX_DOWNLOAD_ATTEMPTS") == "" { // 如果没有指定下载速度下限，则直接返回所有测速数据
 		speedSet = utils.DownloadSpeedSet(ipSet)
 	} else if utils.Debug && len(speedSet) == 0 { // 如果指定了下载速度下限，且是调试模式下，且没有找到任何一个满足条件的 IP 时，返回所有测速数据，供用户查看当前的测速结果，以便适当调低预期测速条件
 		utils.Yellow.Println("[调试] 没有满足 下载速度下限 条件的 IP，忽略条件返回所有测速数据（方便下次测速时调整条件）。")
