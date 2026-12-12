@@ -267,11 +267,11 @@ function trackerRuntimePanel(domain) {
         <span>Transmission 状态</span>
         <div class="domain-compact-chips">
           <span class="chip ${trackerVariant}"><span class="dot"></span>${esc(statusLabel)}</span>
-          <span class="chip ${errors ? 'danger' : matched ? 'success' : 'warning'}">${errors ? `失败 ${errors}` : `匹配 ${matched}`}</span>
+          <span class="chip ${errors ? 'danger' : matched ? 'success' : 'warning'}">${errors ? `失败 ${errors}` : `种子 ${matched} 个`}</span>
         </div>
       </div>
       <div class="domain-detail-grid tracker-runtime-grid">
-        <div class="domain-detail-item"><span>Tracker 连接</span><strong class="${trackerVariant}">匹配 ${matched} · 连接 ${connected} · 失败 ${errors} · ${connectedPercent.toFixed(1)}%</strong></div>
+        <div class="domain-detail-item"><span>Tracker 连接</span><strong class="${trackerVariant}">种子共 ${matched} 个 · 连接 ${connected} · 失败 ${errors} · ${connectedPercent.toFixed(1)}%</strong></div>
         <div class="domain-detail-item"><span>做种</span><strong>做种 ${seeding} · 等待 ${queued}</strong></div>
         <div class="domain-detail-item"><span>最近 Announce</span><strong>${esc(trackerUnixTime(runtime.lastAnnounceTime))}</strong></div>
         <div class="domain-detail-item"><span>Repair / 保活</span><strong class="${errors ? 'danger' : ''}">${esc(repairText)}</strong></div>
