@@ -6,6 +6,65 @@ import (
 	"time"
 )
 
+type optimizeProbeResult struct {
+	IP, Detail             string
+	OldTried, OldHardFailed bool
+	Attempts               int
+}
+
+// Try each ranked candidate once before spending retries on slow candidates.
+// Keep the configured retry allowance for candidates that could still recover.
+func probeOptimizeCandidates(ctx context.Context, cfg Config, d Domain, samples map[string]TrackerSample, order []Candidate, oldIP string, probe automaticProbeFunc, progress func(round, candidate, total int, ip string)) optimizeProbeResult {
+	result := optimizeProbeResult{Detail: "no candidate"}
+	rounds, retryDelay := 1, 250*time.Millisecond
+	if d.Mode == "tracker" && cfg.Tracker.RealAnnounce {
+		rounds, retryDelay = cfg.Tracker.Retries, time.Second
+	} else if d.Mode != "tracker" && d.HTTPProbe == nil && cfg.Verify.StrictHTTP {
+		rounds = cfg.Verify.HTTPRetries
+	}
+	if rounds < 1 {
+		rounds = 1
+	}
+	cfg.Verify.HTTPRetries, cfg.Tracker.Retries = 1, 1
+	for round := 1; round <= rounds && len(order) > 0; round++ {
+		var retry []Candidate
+		for index, candidate := range order {
+			if ctx.Err() != nil {
+				return result
+			}
+			progress(round, index+1, len(order), candidate.IP)
+			result.Attempts++
+			isOld := candidate.IP == oldIP
+			result.OldTried = result.OldTried || isOld
+			ok, detail := probe(ctx, d, candidate.IP, cfg, samples)
+			result.Detail = detail
+			if ok {
+				result.IP = candidate.IP
+				return result
+			}
+			hard := verificationHardFailure(detail)
+			result.OldHardFailed = result.OldHardFailed || (hard && isOld && d.Mode == "http")
+			if !failureNeedsCandidates(detail) {
+				return result
+			}
+			if !hard && round < rounds {
+				retry = append(retry, candidate)
+			}
+		}
+		order = retry
+		if len(order) > 0 {
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return result
+			}
+		}
+	}
+	return result
+}
+
 func (a *App) runFullOptimize(ctx context.Context, cfg Config) error {
 	cfg = manualConfig(ctx, cfg)
 	a.resetManualSweeps(ctx, cfg)
@@ -38,7 +97,7 @@ func (a *App) runFullOptimize(ctx context.Context, cfg Config) error {
 
 	for index,d:=range cfg.Domains {
 		if err:=ctx.Err();err!=nil{return fmt.Errorf("full optimize aborted before commit: %w",err)}
-		a.setJobDomainProgress("验证并选择域名", 4, 5, index+1, len(cfg.Domains), d.Host)
+		a.setJobProgress("验证并选择域名", fmt.Sprintf("域名 %d/%d · %s", index+1, len(cfg.Domains), d.Host), 4, 5, index, len(cfg.Domains))
 		if !d.Enabled { statuses[d.Host]="disabled"; delete(mappings,d.Host); continue }
 		if jobMaintenancePaused(ctx,d,health) { statuses[d.Host]=maintenancePauseStatus(health[d.Host]); continue }
 		if !jobDomainCheckDue(ctx,health[d.Host],attempt) && !isFollowDomain(d) { statuses[d.Host]="unresolved · retry deferred until "+health[d.Host].NextCheck;continue }
@@ -91,29 +150,20 @@ func (a *App) runFullOptimize(ctx context.Context, cfg Config) error {
 			continue
 		}
 
-		order:=orderedCandidates(candidates,d,"","",cfg)
-		resolved:=false
-		lastDetail:="no candidate"
-		oldHardFailed:=false
-		tried:=make(map[string]bool)
-		for _,candidate:=range order {
-			if domainCtx.Err()!=nil {break}
-			tried[candidate.IP]=true
-			ok,detail:=a.verifyDomain(domainCtx,d,candidate.IP,cfg,samples)
-			lastDetail=detail
-			if !ok {
-				if !failureNeedsCandidates(detail) {break}
-				if verificationHardFailure(detail) && d.Mode=="http" && candidate.IP==oldIP {
-					oldHardFailed=true
-				}
-				continue
-			}
-			mappings[d.Host]=candidate.IP
-			statuses[d.Host]="optimized · "+candidate.IP+" · "+detail
-			resolved=true
-			break
+		verifyStarted := time.Now()
+		report := func(round, candidate, total int, ip string) {
+			detail := fmt.Sprintf("域名 %d/%d · %s · 第 %d 轮，候选 %d/%d · %s", index+1, len(cfg.Domains), d.Host, round, candidate, total, ip)
+			a.setJobProgress("验证并选择域名", detail, 4, 5, index, len(cfg.Domains))
 		}
-		if !resolved && oldIP!="" && !tried[oldIP] && domainCtx.Err()==nil {
+		order := orderedCandidates(candidates, d, "", "", cfg)
+		result := probeOptimizeCandidates(domainCtx, cfg, d, samples, order, oldIP, a.verifyDomain, report)
+		resolved, lastDetail, oldHardFailed := result.IP != "", result.Detail, result.OldHardFailed
+		if resolved {
+			mappings[d.Host] = result.IP
+			statuses[d.Host] = "optimized · " + result.IP + " · " + lastDetail
+		}
+		if !resolved && oldIP!="" && !result.OldTried && domainCtx.Err()==nil {
+			a.setJobProgress("验证并选择域名", fmt.Sprintf("域名 %d/%d · %s · 复查现用 IP %s", index+1, len(cfg.Domains), d.Host, oldIP), 4, 5, index, len(cfg.Domains))
 			ok,detail:=a.verifyDomain(domainCtx,d,oldIP,cfg,samples)
 			lastDetail=detail
 			if ok {
@@ -126,6 +176,7 @@ func (a *App) runFullOptimize(ctx context.Context, cfg Config) error {
 		}
 		domainErr:=domainCtx.Err()
 		cancel()
+		a.appendLog("%s optimize verification: %d candidate probes in %s", d.Host, result.Attempts, time.Since(verifyStarted).Round(time.Millisecond))
 		if !resolved {
 			if domainErr==context.DeadlineExceeded && ctx.Err()==nil {
 				lastDetail=fmt.Sprintf("domain verification budget exceeded · %s",budget.Round(time.Second))
