@@ -173,31 +173,34 @@ func (a *App) runCFSTMode(ctx context.Context, cfg Config, degraded bool) ([]Can
 	if degraded {
 		mode = "recovery"
 	}
-	safeArgs:=append([]string(nil),args...)
-	for i:=0;i+1<len(safeArgs);i++ {if safeArgs[i]=="-url" {safeArgs[i+1]=sourceOrigin(safeArgs[i+1])}}
+	safeArgs := append([]string(nil), args...)
+	for i := 0; i+1 < len(safeArgs); i++ {
+		if safeArgs[i] == "-url" {
+			safeArgs[i+1] = sourceOrigin(safeArgs[i+1])
+		}
+	}
 	a.appendLog("CFST mode=%s: %s", mode, strings.Join(safeArgs, " "))
 	cmd := exec.CommandContext(ctx, a.cfstBin, args...)
 	cmd.Dir = a.dataDir
-	attemptLimit:=cfg.CFST.DownloadCount
-	if attemptLimit<1 {attemptLimit=20}
-	if degraded {attemptLimit=minPositive(attemptLimit,5)}
+	attemptLimit := cfg.CFST.DownloadCount
+	if attemptLimit < 1 {
+		attemptLimit = 20
+	}
+	if degraded {
+		attemptLimit = minPositive(attemptLimit, 5)
+	}
 	blocked := a.blockedSourceOrigins(cfg)
-	if isManualOperation(ctx) { blocked = "" }
-	cmd.Env=append(os.Environ(),"CFST_BLOCKED_ORIGINS="+blocked,"CFST_MAX_DOWNLOAD_ATTEMPTS="+strconv.Itoa(attemptLimit))
-	out, cmdErr := cmd.CombinedOutput()
-	output := strings.TrimSpace(string(out))
-	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) != "" {
-			a.appendLog("cfst | %s", line)
-		}
+	if isManualOperation(ctx) {
+		blocked = ""
 	}
-	for _,line:=range strings.Split(output,"\n") {if strings.Contains(line,"CFST_SOURCE ") {a.noteSourceOrigin(cfg.CFST.DownloadURL,markerField(line,"origin"))}}
-	var signal *cfstRateLimitSignal
-	if detected, ok := parseCFSTRateLimitSignal(output); ok {
-		signal = &detected
-		if detected.Origin!="" {a.noteSourceOrigin(cfg.CFST.DownloadURL,detected.Origin)}
+	measured, spares := candidatePoolLimits(cfg)
+	latencyCount := measured + spares
+	if latencyCount > 200 {
+		latencyCount = 200
 	}
-		if cmdErr != nil {
+	cmd.Env = append(os.Environ(), "CFST_PROGRESS=1", "CFST_LATENCY_LIMIT="+strconv.Itoa(latencyCount), "CFST_BLOCKED_ORIGINS="+blocked, "CFST_MAX_DOWNLOAD_ATTEMPTS="+strconv.Itoa(attemptLimit))
+	signal, cmdErr := a.readCFST(ctx, cmd, cfg)
+	if cmdErr != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, signal, fmt.Errorf("CFST timed out")
 		}
@@ -205,22 +208,20 @@ func (a *App) runCFSTMode(ctx context.Context, cfg Config, degraded bool) ([]Can
 	}
 	candidates, err := parseCandidates(resultPath)
 	if err != nil {
-  if !errors.Is(err, os.ErrNotExist) { return nil, signal, err }
-  candidates = nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, signal, err
+		}
+		candidates = nil
 	}
 	// Delay-only candidates are useful only after domain-specific verification.
 	// Never silently convert a missing/failed bandwidth test into a speed result.
-	if len(candidates) < 20 {
-  if latency, latencyErr := parseCandidates(latencyPath); latencyErr == nil {
-   seen := make(map[string]bool, len(candidates))
-   for _, c := range candidates { seen[c.IP] = true }
-   for _, c := range latency {
-    if !seen[c.IP] { c.LatencyOnly = true; c.SpeedMB = 0; candidates = append(candidates,c); seen[c.IP]=true }
-   }
-   a.appendLog("CFST supplemented candidates with latency-only addresses; domain verification required")
-  }
+	if latency, latencyErr := parseCandidates(latencyPath); latencyErr == nil {
+		for _, c := range latency {
+			c.LatencyOnly = true
+			c.SpeedMB = 0
+			candidates = append(candidates, c)
+		}
 	}
-	for i := range candidates { if candidates[i].SpeedMB <= 0 { candidates[i].LatencyOnly = true } }
 	if len(candidates) == 0 {
 		if signal != nil {
 			return nil, signal, fmt.Errorf("CFST rate limited and returned no degraded candidates")
@@ -230,9 +231,9 @@ func (a *App) runCFSTMode(ctx context.Context, cfg Config, degraded bool) ([]Can
 	observed := time.Now().Format(time.RFC3339)
 	for i := range candidates {
 		candidates[i].ObservedAt = observed
-		candidates[i].Source=sourceOrigin(cfg.CFST.DownloadURL)
+		candidates[i].Source = sourceOrigin(cfg.CFST.DownloadURL)
 	}
-	candidates = rankCandidatesForClass(candidates, "latency")
+	candidates = compactCandidates(candidates, cfg)
 	a.appendLog("CFST mode=%s returned %d candidates", mode, len(candidates))
 	return candidates, signal, nil
 }

@@ -308,6 +308,7 @@ func TestAutomaticContinuationSchedulingAndManualOverride(t *testing.T) {
 	}
 	a.state.DomainHealth["normal.example"] = DomainHealth{FailureStreak: 100, NextCheck: now.Add(time.Hour).Format(time.RFC3339)}
 	a.state.Candidates = []Candidate{{IP: "104.16.0.2", SpeedMB: 10, ObservedAt: now.Format(time.RFC3339)}}
+	a.config = cfg
 	if err := a.runSmartRepair(withManualOperation(context.Background()), cfg); err != nil {
 		t.Fatal(err)
 	}

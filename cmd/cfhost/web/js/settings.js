@@ -36,8 +36,8 @@ function renderSettings() {
         ${settingsSection('verify', '域名验证', '决定候选 IP 是否真正适用于目标站点，严格 HTTP 会识别挑战页和占位页。', `
           <div class="form-grid">
             ${numberField('verifyTimeoutSeconds', '验证超时', config.verifyTimeoutSeconds, '秒')}
-            ${numberField('verify.httpRetries', 'HTTP 重试次数', config.verify.httpRetries)}
-            ${numberField('verify.candidateLimit', '每轮每域名候选数', config.verify.candidateLimit)}
+            ${numberField('verify.httpRetries', '手动 HTTP 尝试上限（含首次）', config.verify.httpRetries)}
+            ${numberField('verify.candidateLimit', '每批每域名候选上限', config.verify.candidateLimit)}
             ${numberField('verify.minBodyBytes', 'HTTP 200 最小正文', config.verify.minBodyBytes, 'bytes')}
             ${numberField('verify.maxRedirects', '最大跳转次数', config.verify.maxRedirects)}
             ${textField('verify.blockPatterns', '挑战页 / 占位页规则', config.verify.blockPatterns, '正则表达式', 'span-2')}
@@ -55,9 +55,9 @@ function renderSettings() {
         ${settingsSection('repair', 'Repair 与完整优化', '自动维护默认只修复失效域名；Full Optimize 是显式的全局重新选择操作。', `
           <div class="form-grid">
             ${numberField('repairIntervalMinutes', 'Repair 间隔', config.repairIntervalMinutes, '分钟')}
-            ${numberField('repair.timeSliceSeconds', '自动验证时间片', config.repair.timeSliceSeconds ?? 120, '秒；到期保存进度，提交结果与同步另行收尾')}
-            ${numberField('repair.domainSliceSeconds', '每域名自动验证时间片', config.repair.domainSliceSeconds ?? 30, '秒；自动单次请求不超过此值一半')}
-            ${numberField('repair.concurrency', '自动验证并发域名', config.repair.concurrency ?? 3, '1～8；Tracker 探测仍串行')}
+            ${numberField('repair.timeSliceSeconds', '整轮验证时间片', config.repair.timeSliceSeconds ?? 120, '秒；到期保存进度，提交结果与同步另行收尾')}
+            ${numberField('repair.domainSliceSeconds', '每域名验证时间片', config.repair.domainSliceSeconds ?? 30, '秒；单次请求不超过此值一半')}
+            ${numberField('repair.concurrency', '并发验证域名数', config.repair.concurrency ?? 3, '1～8；Tracker 探测仍串行')}
             ${numberField('repair.continueAfterSeconds', '未完成验证续跑间隔', config.repair.continueAfterSeconds ?? 30, '秒；真实失败仍遵守站点退避')}
             ${numberField('repair.candidateTTLMinutes', '候选缓存 TTL', config.repair.candidateTTLMinutes, '分钟')}
             ${numberField('repair.candidateMinCount', '有效候选储备下限', config.repair.candidateMinCount, '0 关闭自动补充；按活动策略统计，最多 200 个')}
@@ -77,7 +77,7 @@ function renderSettings() {
             ${icon('info')}
             <div>
               <strong>自动维护采用逐域名修复</strong>
-              <span>自动验证保存已完成结果和剩余候选，未完成不计作失败。不同域名有限并发，探测开始至少间隔 250 ms；自动探测每个 IP 尝试一次。CFST 独立生成候选，不占用域名维护任务。手动操作继续使用完整配置并突破内部预算。</span>
+              <span>手动和自动维护都按批次保存进度，找到可用 IP 即停止。探测开始至少间隔 250 ms。手动维护在候选用尽后，只复查首个临时失败的地址。</span>
             </div>
           </div>
         `)}
@@ -88,7 +88,7 @@ function renderSettings() {
             ${numberField('hosts.backupRetention', 'Hosts 备份保留', config.hosts.backupRetention, '份')}
             ${textField('hosts.legacyStateMapPath', '旧 hosts-map.tsv 导入路径', config.hosts.legacyStateMapPath, '', 'span-2')}
             ${textField('tracker.samplesPath', '手工 Tracker 样本文件', config.tracker.samplesPath, '', 'span-2')}
-            ${numberField('tracker.retries', 'Tracker announce 重试', config.tracker.retries)}
+            ${numberField('tracker.retries', '手动 announce 尝试上限（含首次）', config.tracker.retries)}
             ${numberField('tracker.announcePort', 'Tracker announce 端口', config.tracker.announcePort)}
             ${textField('tracker.userAgent', 'Tracker User-Agent', config.tracker.userAgent)}
             ${textField('tracker.peerIdPrefix', 'Peer ID 前缀', config.tracker.peerIdPrefix)}

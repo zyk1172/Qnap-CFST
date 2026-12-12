@@ -10,10 +10,14 @@ test('automatic continuation and background generation remain visible independen
   f.context.infoLine = (label, value) => `${label}:${value}\n`
   f.context.fmtTime = value => value || '—'
   const before = ['candidates', 'operations'].map(page => f.pageRefreshSignature(page))
+  f.store.state.manualQueue = [{ nextCheck: '2026-11-17T15:00:00+08:00', pending: { 'manual.example': {} } }]
+  f.store.state.cfstSchedule = { progress: '下载测速 2/20' }
   f.store.state.candidateRefresh = { running: true, readyTargets: ['recover.example'] }
   f.store.state.automaticRepair = { passed: 3, failed: 1, pending: { 'slow.example': {} }, nextCheck: '2026-11-17T16:00:00+08:00' }
   const output = vm.runInContext('automaticMaintenanceInfo()', f.context)
   assert.match(output, /通过 3 · 失败 1 · 未完成 1/)
+  assert.match(output, /下载测速 2\/20/)
+  assert.match(output, /1 个域名待处理 · 2026-11-17T15:00:00/)
   assert.match(output, /域名维护独立执行/)
   assert.match(output, /2026-11-17T16:00:00/)
   assert.match(output, /1 个域名等待修复/)
@@ -436,4 +440,18 @@ test('one cooling source is not displayed as a global download freeze', () => {
   f.store.state.cfstSources = { first: { rateLimit: { active: true, until: new Date(Date.now() + 3600000).toISOString() } }, second: { rateLimit: { active: false } } }
   assert.equal(vm.runInContext('cfstCooldownMeta().active', f.context), false)
   assert.equal(vm.runInContext('cfstCooldownMeta().label', f.context), '部分源冷却')
+})
+
+test('Tracker UI distinguishes accepted, rejected and unconfirmed announce results', () => {
+  const f = fixture()
+  f.store.config.tracker = { realAnnounce: true }
+  for (const [announce, passed, label] of [
+    ['accepted', true, 'Tracker 已接受汇报'],
+    ['rejected', false, '候选可达，汇报被拒'],
+    ['unconfirmed', false, '候选可达，汇报未确认'],
+  ]) {
+    f.store.state.trackerSamples = { 'site.example': { available: true, tested: true, reachable: true, passed, announce } }
+    const result = vm.runInContext("trackerSampleMeta({ host: 'site.example', mode: 'tracker', class: 'latency' })", f.context)
+    assert.equal(result.label, label)
+  }
 })

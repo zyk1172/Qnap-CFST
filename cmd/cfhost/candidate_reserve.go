@@ -15,9 +15,25 @@ type CandidateReserveStatus struct {
 	NextAllowedAt string `json:"nextAllowedAt,omitempty"`
 }
 
+func manualDue(now time.Time, s RuntimeState) bool {
+	if len(s.ManualQueue) == 0 {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, s.ManualQueue[0].NextCheck)
+	return err != nil || !now.Before(at)
+}
+
 func nextScheduledJob(now time.Time, cfg Config, s RuntimeState) string {
 	if s.Running {
 		return ""
+	}
+	if len(s.ManualQueue) > 0 {
+		if manualDue(now, s) && !s.CandidateRefresh.Running {
+			return "manual-continue"
+		}
+		if s.ManualQueue[0].Host == "" {
+			return ""
+		}
 	}
 	keepalive := copyTrackerKeepalive(s.TrackerKeepalive)
 	for _, d := range cfg.Domains {

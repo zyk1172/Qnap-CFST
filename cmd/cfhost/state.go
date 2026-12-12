@@ -91,6 +91,10 @@ func (a *App) persistStateStrict() error {
 }
 
 func (a *App) commitResolution(ctx context.Context, cfg Config, mappings map[string]string, statuses map[string]string, health map[string]DomainHealth, nextRefresh string, optimized bool) error {
+	return a.commitResolutionCheckpoint(ctx, cfg, mappings, statuses, health, nextRefresh, optimized, nil)
+}
+
+func (a *App) commitResolutionCheckpoint(ctx context.Context, cfg Config, mappings map[string]string, statuses map[string]string, health map[string]DomainHealth, nextRefresh string, optimized bool, checkpoint *manualRequest) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("resolution commit blocked by expired job context: %w", err)
 	}
@@ -156,6 +160,16 @@ func (a *App) commitResolution(ctx context.Context, cfg Config, mappings map[str
 		return fmt.Errorf("job context expired before state commit; Hosts restored: %w", err)
 	}
 	a.mu.Lock()
+	previousQueue := a.state.ManualQueue
+	if checkpoint != nil {
+		if len(checkpoint.Pending)+len(checkpoint.RefreshTargets) == 0 {
+			a.state.ManualQueue = previousQueue[1:]
+		} else {
+			queue := append([]manualRequest(nil), previousQueue...)
+			queue[0] = *checkpoint
+			a.state.ManualQueue = queue
+		}
+	}
 	a.state.ResolutionAttempt = ResolutionAttempt{CheckedAt: time.Now().Format(time.RFC3339), Applied: true}
 	if cfg.AutoApply {
 		a.state.HostsClearedAt = ""
@@ -163,6 +177,9 @@ func (a *App) commitResolution(ctx context.Context, cfg Config, mappings map[str
 	}
 	a.mu.Unlock()
 	if err := a.persistStateStrict(); err != nil {
+		a.mu.Lock()
+		a.state.ManualQueue = previousQueue
+		a.mu.Unlock()
 		rollbackErr := stage.Rollback()
 		a.restoreResolution(old)
 		if rollbackErr != nil {

@@ -84,8 +84,9 @@ func (a *App) loadSamples(ctx context.Context,cfg Config) map[string]TrackerSamp
 }
 
 func (a *App) runSmartRepair(ctx context.Context,cfg Config) error {
-	cfg = manualConfig(ctx, cfg)
-	a.resetManualSweeps(ctx, cfg)
+	if isManualOperation(ctx) {
+		return a.enqueueManual(ctx, cfg, "repair", "")
+	}
 	if err := a.preflightMaintenanceHosts(cfg, time.Now(), true); err != nil { return err }
 	now:=time.Now()
 	a.setJobProgress("读取样本", "读取 Tracker 样本与下载器状态", 1, 7, 0, 0)
@@ -240,7 +241,6 @@ func (a *App) runSmartRepair(ctx context.Context,cfg Config) error {
 	}
 	bootstrap:=refreshablePending>0 && len(freshCandidates(cachedState,time.Duration(cfg.Repair.CandidateTTLMinutes)*time.Minute,now))==0 && (len(current)==0 || normalNeedsBootstrap)
 	refreshNow,nextRefresh,backoff:=refreshDecision(now,lastRefresh,maxProspective,cfg.Repair.FailureThreshold,time.Duration(cfg.Repair.RefreshCooldownMinutes)*time.Minute,time.Duration(cfg.Repair.RefreshMaxBackoffMinutes)*time.Minute,bootstrap)
-	if isManualOperation(ctx) && refreshablePending > 0 { refreshNow = true; nextRefresh = time.Time{} }
 	var refreshErr error
 	a.setJobProgress("评估刷新", fmt.Sprintf("可刷新 %d 个域名", refreshablePending), 4, 7, 1, 1)
 	if refreshablePending>0 && refreshNow {

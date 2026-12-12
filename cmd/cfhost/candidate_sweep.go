@@ -18,6 +18,10 @@ func candidateEvidenceKey(c Candidate) string { return c.IP + "|" + c.ObservedAt
 // The cursor is a set of failed evidence records, rather than an array index:
 // inserting/reordering new measurements cannot strand old untried candidates.
 func (a *App) candidateBatch(all []Candidate, d Domain, skip string, cfg Config) []Candidate {
+	return a.selectCandidateBatch(all, d, skip, cfg, false)
+}
+
+func (a *App) selectCandidateBatch(all []Candidate, d Domain, skip string, cfg Config, mixEvidence bool) []Candidate {
 	options := cfg
 	options.Verify.CandidateLimit = 0
 	ordered := orderedCandidates(all, d, "", skip, options)
@@ -49,6 +53,19 @@ func (a *App) candidateBatch(all []Candidate, d Domain, skip string, cfg Config)
 	s.Failed = keep
 	s.Remaining = len(remaining)
 	a.state.CandidateSweeps[d.Host] = s
+	// Repair seeks the first working route. Give the other evidence tier one
+	// slot before spending the entire first batch on similar candidates.
+	if mixEvidence && d.Class == "latency" && len(keep) == 0 && cfg.Verify.CandidateLimit >= 3 && len(remaining) > 3 {
+		firstTier := remaining[0].LatencyOnly
+		if remaining[1].LatencyOnly == firstTier && remaining[2].LatencyOnly == firstTier {
+			for i := 3; i < len(remaining); i++ {
+				if remaining[i].LatencyOnly != firstTier {
+					remaining[2], remaining[i] = remaining[i], remaining[2]
+					break
+				}
+			}
+		}
+	}
 	if cfg.Verify.CandidateLimit > 0 && len(remaining) > cfg.Verify.CandidateLimit {
 		remaining = remaining[:cfg.Verify.CandidateLimit]
 	}

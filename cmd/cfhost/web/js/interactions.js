@@ -415,7 +415,7 @@ async function runJob(kind) {
     return
   }
   if (kind === 'optimize') {
-    const ok = await confirmAction('执行完整优化', '手动操作将跳过内部测速间隔、源冷却、站点退避及验证批次限制，运行完整 CFST 并重新选择域名映射。', '开始优化')
+    const ok = await confirmAction('执行完整优化', '手动操作将跳过内部测速间隔、源冷却、站点退避，运行一次 CFST，然后分批验证并提交各域名映射。', '开始优化')
     if (!ok) return
   }
   try {

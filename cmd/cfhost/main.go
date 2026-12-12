@@ -82,6 +82,7 @@ type TrackerKeepaliveRuntime struct {
 }
 
 type RuntimeState struct {
+	ManualQueue []manualRequest `json:"manualQueue,omitempty"`
 	AutomaticRepair AutomaticRepairRuntime `json:"automaticRepair"`
 	CandidateRefresh CandidateRefreshRuntime `json:"candidateRefresh"`
 	Running             bool                    `json:"running"`
@@ -159,19 +160,63 @@ func (a *App) appendLog(format string,args ...any) {
 }
 
 func (a *App) loadState() {
-	b,err:=os.ReadFile(filepath.Join(a.dataDir,"state.json")); if err!=nil{return}
-	var s RuntimeState; if decodeJSON(b,&s)!=nil{return}
-	s.Running=false; s.CurrentJob=""; s.CurrentDomain=""; s.Progress=JobProgress{}
+	b, err := os.ReadFile(filepath.Join(a.dataDir, "state.json"))
+	if err != nil {
+		return
+	}
+	var s RuntimeState
+	if decodeJSON(b, &s) != nil {
+		return
+	}
+	s.Running = false
+	s.CurrentJob = ""
+	s.CurrentDomain = ""
+	s.Progress = JobProgress{}
+	for host, sample := range s.TrackerSamples {
+		if sample.Tested && sample.Passed && sample.Announce == "" {
+			sample.Reachable = true
+			sample.Passed = strings.HasPrefix(sample.Detail, "announce accepted")
+			switch {
+			case sample.Passed:
+				sample.Announce = "accepted"
+			case strings.HasPrefix(sample.Detail, "announce rejected"):
+				sample.Announce = "rejected"
+			default:
+				sample.Announce = "unconfirmed"
+			}
+			s.TrackerSamples[host] = sample
+		}
+	}
 	s.CandidateRefresh.Running = false
-	if s.Mappings==nil{s.Mappings=map[string]string{}}
-	if s.DomainStatus==nil{s.DomainStatus=map[string]string{}}
-	if s.DomainHealth==nil{s.DomainHealth=map[string]DomainHealth{}}
-	if s.HTTPProbe==nil{s.HTTPProbe=map[string]HTTPProbeRuntime{}}
-	if s.TrackerSamples==nil{s.TrackerSamples=map[string]TrackerSampleRuntime{}}
-	if s.TrackerKeepalive==nil{s.TrackerKeepalive=map[string]TrackerKeepaliveRuntime{}}
-	if s.CFSTRateLimit.Mode=="" { s.CFSTRateLimit.Mode="normal" }
-	if len(s.History)>200{s.History=s.History[len(s.History)-200:]}
-	a.state=s
+	s.CFSTSchedule.Progress = ""
+	if len(s.CandidateSweeps) == 0 {
+		s.Candidates = compactCandidates(s.Candidates, a.config)
+	}
+	if s.Mappings == nil {
+		s.Mappings = map[string]string{}
+	}
+	if s.DomainStatus == nil {
+		s.DomainStatus = map[string]string{}
+	}
+	if s.DomainHealth == nil {
+		s.DomainHealth = map[string]DomainHealth{}
+	}
+	if s.HTTPProbe == nil {
+		s.HTTPProbe = map[string]HTTPProbeRuntime{}
+	}
+	if s.TrackerSamples == nil {
+		s.TrackerSamples = map[string]TrackerSampleRuntime{}
+	}
+	if s.TrackerKeepalive == nil {
+		s.TrackerKeepalive = map[string]TrackerKeepaliveRuntime{}
+	}
+	if s.CFSTRateLimit.Mode == "" {
+		s.CFSTRateLimit.Mode = "normal"
+	}
+	if len(s.History) > 200 {
+		s.History = s.History[len(s.History)-200:]
+	}
+	a.state = s
 }
 
 func (a *App) persistState() {
@@ -205,15 +250,36 @@ func trackerKeepaliveCheckDue(now time.Time, states map[string]TrackerKeepaliveR
 func (a *App) scheduler() {
 	a.retryContainerCleanup()
 	a.recoverHosts()
-	ticker:=time.NewTicker(30*time.Second); defer ticker.Stop()
-	for now:=range ticker.C {
-		a.retryContainerCleanup()
-		a.recoverHosts()
-		a.startCandidateRefresh(now)
-		kind := a.scheduledJob(now)
-		if kind == "reserve" {
-			if err:=a.requestCandidateRefresh("candidate reserve low", nil, false);err!=nil {a.appendLog("candidate refresh queue failed: %v",err)} else {a.startCandidateRefresh(now)}
-		} else if kind != "" { a.startJob(kind) }
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	// Manual work has its own due time. Avoid another full scheduler tick
+	// after a batch completes just past the regular maintenance tick.
+	manualTicker := time.NewTicker(time.Second)
+	defer manualTicker.Stop()
+	for {
+		select {
+		case now := <-manualTicker.C:
+			a.mu.RLock()
+			due := !a.state.Running && !a.state.CandidateRefresh.Running && manualDue(now, a.state)
+			a.mu.RUnlock()
+			if due && a.scheduledJob(now) == "manual-continue" {
+				a.startJob("manual-continue")
+			}
+		case now := <-ticker.C:
+			a.retryContainerCleanup()
+			a.recoverHosts()
+			a.startCandidateRefresh(now)
+			kind := a.scheduledJob(now)
+			if kind == "reserve" {
+				if err := a.requestCandidateRefresh("candidate reserve low", nil, false); err != nil {
+					a.appendLog("candidate refresh queue failed: %v", err)
+				} else {
+					a.startCandidateRefresh(now)
+				}
+			} else if kind != "" {
+				a.startJob(kind)
+			}
+		}
 	}
 }
 
@@ -221,70 +287,165 @@ func (a *App) scheduledJob(now time.Time) string {
 	a.mu.RLock()
 	running := a.state.Running
 	a.mu.RUnlock()
-	if running { return "" }
+	if running {
+		return ""
+	}
 	cfg := a.snapshotConfig()
 	// A broken Hosts target cannot be repaired by probing more sites. Check
 	// locally with backoff, without consuming a job or network budget.
-	if err := a.preflightMaintenanceHosts(cfg, now, false); err != nil { return "" }
+	if err := a.preflightMaintenanceHosts(cfg, now, false); err != nil {
+		return ""
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return nextScheduledJob(now, cfg, a.state)
 }
 
 func (a *App) startJob(kind string) bool {
-	return a.startJobWithOrigin(kind, false)
+	return a.startJobWithOrigin(kind, false, "")
 }
 
 func (a *App) startManualJob(kind string) bool {
-	return a.startJobWithOrigin(kind, true)
+	return a.startJobWithOrigin(kind, true, "")
 }
 
-func (a *App) startJobWithOrigin(kind string, manual bool) bool {
+func (a *App) startJobWithOrigin(kind string, manual bool, targetHost string) bool {
 	a.mu.Lock()
-	if a.state.Running { a.mu.Unlock(); return false }
-	a.state.Running=true; a.state.CurrentJob=kind; a.state.CurrentDomain=""; a.state.Progress=initialJobProgress(kind); a.state.LastError=""
-	if !manual&&kind=="repair" {a.state.AutomaticRepair.Stages=nil}
-	mappingsBefore:=len(a.state.Mappings); refreshBefore:=a.state.LastRefresh
+	if a.state.Running {
+		a.mu.Unlock()
+		return false
+	}
+	continuation := kind == "manual-continue"
+	if continuation {
+		if len(a.state.ManualQueue) == 0 {
+			a.mu.Unlock()
+			return false
+		}
+		kind, targetHost = a.state.ManualQueue[0].Kind, a.state.ManualQueue[0].Host
+		manual = true
+	}
+	a.state.Running = true
+	a.state.CurrentJob = kind
+	a.state.CurrentDomain = targetHost
+	a.state.Progress = initialJobProgress(kind)
+	a.state.LastError = ""
+	if !manual && kind == "repair" {
+		a.state.AutomaticRepair.Stages = nil
+	}
+	mappingsBefore := len(a.state.Mappings)
+	refreshBefore := a.state.LastRefresh
 	a.mu.Unlock()
 
-	go func(){
-		started:=time.Now(); cfg:=a.snapshotConfig()
-		// Manual work retains its full configured verification/CFST limits.
+	go func() {
+		started := time.Now()
+		cfg := a.snapshotConfig()
+		// Explicit scans retain their configured CFST limits.
 		// Automatic resolution checkpoints bounded slices independently of CFST.
-		ctx:=context.Background()
-		if manual { ctx = withManualOperation(ctx) }
-		a.appendLog("%s started",kind)
+		ctx := context.Background()
+		if manual {
+			ctx = withManualOperation(ctx)
+		}
+		a.appendLog("%s started", kind)
 		var err error
-		if !manual && kind == "repair" {
+		if continuation {
+			err = a.continueManual(ctx, cfg, automaticPolicy(cfg), a.verifyDomain)
+		} else if kind == "maintain" {
+			err = a.runDomainMaintenance(ctx, cfg, targetHost)
+		} else if !manual && kind == "repair" {
 			err = a.runAutomaticRepair(ctx, cfg)
 		} else if !manual && kind == "optimize" {
 			err = a.requestAutomaticOptimize(cfg)
 		} else {
-			err = a.runJob(ctx,kind,cfg)
+			err = a.runJob(ctx, kind, cfg)
 		}
 		var deferred *cfstDeferredError
 		errors.As(err, &deferred)
-		finished:=time.Now(); now:=finished.Format(time.RFC3339)
+		finished := time.Now()
+		now := finished.Format(time.RFC3339)
 		a.mu.Lock()
-		queuedOptimize:=!manual&&kind=="optimize"&&err==nil
-		if manual&&err==nil&&(kind=="repair"||kind=="optimize"){a.state.AutomaticRepair.LastSweep=finished.Format(time.RFC3339Nano)}
-		if (deferred==nil || kind=="repair")&&!queuedOptimize { a.state.LastRun=now }
-		if deferred!=nil||queuedOptimize { a.state.LastError="" } else if err!=nil { a.state.LastError=err.Error() } else { a.state.LastSuccess=now; a.state.LastError="" }
-		record:=RunRecord{Kind:kind,StartedAt:started.Format(time.RFC3339),FinishedAt:now,DurationMS:finished.Sub(started).Milliseconds(),Success:err==nil,MappingsBefore:mappingsBefore,MappingsAfter:len(a.state.Mappings),CandidateCount:len(a.state.Candidates),FullRefresh:a.state.LastRefresh!=refreshBefore}
-		if !manual && kind == "repair" { record.Stages = a.state.AutomaticRepair.Stages; record.DeferredCount = len(a.state.AutomaticRepair.Pending) }
-		if !manual && (kind=="repair"||kind=="optimize") {record.FullRefresh=false}
-		if !manual && kind=="optimize" && err==nil {record.Queued=a.state.CandidateRefresh.Requested}
-		if resolutionJob(kind) {
-			record.UnresolvedDomains,record.UnresolvedCount=unresolvedDomainsWithStatus(cfg,a.state.Mappings,a.state.DomainStatus)
+		queuedOptimize := !manual && kind == "optimize" && err == nil
+		pendingManual := false
+		if manual {
+			for _, req := range a.state.ManualQueue {
+				if req.Kind == kind && req.Host == targetHost {
+					pendingManual = true
+					break
+				}
+			}
 		}
-		if err!=nil{record.Error=err.Error()}
-		a.state.History=append(a.state.History,record); if len(a.state.History)>200{a.state.History=a.state.History[len(a.state.History)-200:]}
+		if manual && err == nil && !pendingManual && (kind == "repair" || kind == "optimize") {
+			a.state.AutomaticRepair.LastSweep = finished.Format(time.RFC3339Nano)
+		}
+		if (deferred == nil || kind == "repair") && !queuedOptimize {
+			a.state.LastRun = now
+		}
+		if deferred != nil || queuedOptimize || (pendingManual && err == nil) {
+			a.state.LastError = ""
+		} else if err != nil {
+			a.state.LastError = err.Error()
+		} else {
+			a.state.LastSuccess = now
+			a.state.LastError = ""
+		}
+		record := RunRecord{Kind: kind, TargetDomain: targetHost, StartedAt: started.Format(time.RFC3339), FinishedAt: now, DurationMS: finished.Sub(started).Milliseconds(), Success: err == nil, MappingsBefore: mappingsBefore, MappingsAfter: len(a.state.Mappings), CandidateCount: len(a.state.Candidates), FullRefresh: a.state.LastRefresh != refreshBefore}
+		if !manual && kind == "repair" {
+			record.Stages = a.state.AutomaticRepair.Stages
+			record.DeferredCount = len(a.state.AutomaticRepair.Pending)
+		}
+		if !manual && (kind == "repair" || kind == "optimize") {
+			record.FullRefresh = false
+		}
+		if !manual && kind == "optimize" && err == nil {
+			record.Queued = a.state.CandidateRefresh.Requested
+		}
+		if pendingManual && err!=nil {
+			// A persistent storage or apply failure must not spin once a second.
+			a.state.ManualQueue[0].NextCheck = finished.Add(automaticPolicy(cfg).ContinueAfter).Format(time.RFC3339Nano)
+		}
+		if pendingManual && err == nil {
+			head := a.state.ManualQueue[0]
+			if head.Kind == kind && head.Host == targetHost {
+				record.DeferredCount = len(head.Pending) + len(head.RefreshTargets)
+			} else {
+				record.Queued = true
+			}
+		}
+		if kind == "maintain" {
+			if d, ok := configuredDomain(cfg, targetHost); ok {
+				scope := cfg
+				scope.Domains = []Domain{d}
+				record.UnresolvedDomains, record.UnresolvedCount = unresolvedDomainsWithStatus(scope, a.state.Mappings, a.state.DomainStatus)
+			}
+		}
+		if resolutionJob(kind) {
+			record.UnresolvedDomains, record.UnresolvedCount = unresolvedDomainsWithStatus(cfg, a.state.Mappings, a.state.DomainStatus)
+		}
+		if err != nil {
+			record.Error = err.Error()
+		}
+		a.state.History = append(a.state.History, record)
+		if len(a.state.History) > 200 {
+			a.state.History = a.state.History[len(a.state.History)-200:]
+		}
 		a.mu.Unlock()
-		if deferred!=nil { a.appendLog("%s deferred: %v",kind,err) } else if err!=nil { a.appendLog("%s failed: %v",kind,err) } else { a.appendLog("%s finished",kind) }
+		if pendingManual && err == nil {
+			a.appendLog("%s verification pending", kind)
+		} else if deferred != nil {
+			a.appendLog("%s deferred: %v", kind, err)
+		} else if err != nil {
+			a.appendLog("%s failed: %v", kind, err)
+		} else {
+			a.appendLog("%s finished", kind)
+		}
 		a.persistState()
 		// Release the job slot only after logs/state are finished. Otherwise a
 		// new job (or shutdown/test cleanup) races the previous writer.
-		a.mu.Lock();a.state.Running=false;a.state.CurrentJob="";a.state.CurrentDomain="";a.state.Progress=JobProgress{};a.mu.Unlock()
+		a.mu.Lock()
+		a.state.Running = false
+		a.state.CurrentJob = ""
+		a.state.CurrentDomain = ""
+		a.state.Progress = JobProgress{}
+		a.mu.Unlock()
 	}()
 	return true
 }

@@ -21,14 +21,6 @@ func isManualOperation(ctx context.Context) bool {
 	return ok
 }
 
-func manualConfig(ctx context.Context, cfg Config) Config {
-	if isManualOperation(ctx) {
-		cfg.Verify.CandidateLimit = 0
-		cfg.Repair.FailureThreshold = 1
-	}
-	return cfg
-}
-
 func jobMaintenancePaused(ctx context.Context, d Domain, health map[string]DomainHealth) bool {
 	return !isManualOperation(ctx) && maintenancePaused(d, health)
 }
@@ -51,15 +43,15 @@ func (a *App) jobDueConfig(ctx context.Context, cfg Config, now time.Time) Confi
 	return a.retryDueConfig(cfg, now)
 }
 
-func (a *App) resetManualSweeps(ctx context.Context, cfg Config) {
-	if !isManualOperation(ctx) {
-		return
-	}
-	hosts:=map[string]bool{};for _,d:=range cfg.Domains{hosts[d.Host]=true};a.cancelAutomaticWork(hosts)
+func (a *App) resetManualSweeps(targets map[string]bool) {
+	a.cancelAutomaticWork(targets)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, d := range cfg.Domains {
-		delete(a.state.CandidateSweeps, d.Host)
+	for host := range targets {
+		delete(a.state.CandidateSweeps, host)
+	}
+	if len(a.state.CandidateSweeps) == 0 {
+		a.state.Candidates = compactCandidates(a.state.Candidates, a.config)
 	}
 }
 
@@ -95,4 +87,14 @@ func manualAlreadyAnnounced(ctx context.Context, ids []int) bool {
 		}
 	}
 	return true
+}
+
+func (op *manualOperation) announcedIDs() []int {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	ids := make([]int, 0, len(op.announced))
+	for id := range op.announced {
+		ids = append(ids, id)
+	}
+	return ids
 }

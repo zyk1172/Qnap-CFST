@@ -7,8 +7,9 @@ import (
 )
 
 func (a *App) runFullOptimize(ctx context.Context, cfg Config) error {
-	cfg = manualConfig(ctx, cfg)
-	a.resetManualSweeps(ctx, cfg)
+	if isManualOperation(ctx) {
+		return a.enqueueManual(ctx, cfg, "optimize", "")
+	}
 	if err := a.preflightMaintenanceHosts(cfg, time.Now(), true); err != nil { return err }
 	attempt:=time.Now()
 	a.setJobProgress("准备完整优化", "记录优化状态", 1, 5, 0, 0)

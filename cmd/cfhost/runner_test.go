@@ -523,9 +523,9 @@ func TestTrackerSampleInventoryAndTestState(t *testing.T) {
 	if !st.Available || st.Source != "auto" || st.Tested {
 		t.Fatalf("unexpected initial sample state: %#v", st)
 	}
-	a.recordTrackerSampleTest(cfg, cfg.Domains[0], true, "announce rejected · candidate reachable")
+	a.recordTrackerVerdict(cfg,cfg.Domains[0],evaluateTrackerResponse([]byte("d14:failure reason4:busye")))
 	st = a.state.TrackerSamples["tracker.example.com"]
-	if !st.Available || !st.Tested || !st.Passed || st.LastTest == "" {
+	if !st.Available || !st.Tested || st.Passed || !st.Reachable || st.Announce!="rejected" || st.LastTest == "" {
 		t.Fatalf("sample test state not recorded: %#v", st)
 	}
 	a.markTrackerSamplesPending([]string{"tracker.example.com"})

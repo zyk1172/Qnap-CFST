@@ -19,11 +19,11 @@ import (
 )
 
 type TrackerSample struct {
-	Domain   string
-	Path     string
-	HashHex  string
-	Hash     []byte
-	URL      string
+	Domain  string
+	Path    string
+	HashHex string
+	Hash    []byte
+	URL     string
 }
 
 func loadTrackerSamples(path string) (map[string]TrackerSample, error) {
@@ -108,7 +108,8 @@ func verifyConfiguredDomain(ctx context.Context, d Domain, ip string, cfg Config
 	if !ok {
 		return false, "tracker sample missing"
 	}
-	return verifyTrackerAnnounce(ctx, d, ip, sample, cfg)
+	v := verifyTrackerAnnounce(ctx, d, ip, sample, cfg)
+	return v.Reachable, v.Detail
 }
 
 func domainRefreshable(d Domain, cfg Config, samples map[string]TrackerSample) bool {
@@ -125,35 +126,37 @@ func domainRefreshable(d Domain, cfg Config, samples map[string]TrackerSample) b
 	return true
 }
 
-func verifyTrackerAnnounce(parent context.Context, d Domain, ip string, sample TrackerSample, cfg Config) (bool, string) {
+func verifyTrackerAnnounce(parent context.Context, d Domain, ip string, sample TrackerSample, cfg Config) trackerProbeVerdict {
 	retries := cfg.Tracker.Retries
 	if retries < 1 {
 		retries = 1
 	}
-	var last string
+	var last trackerProbeVerdict
 	for attempt := 1; attempt <= retries; attempt++ {
-		ok, detail := trackerAnnounceAttempt(parent, d, ip, sample, cfg)
-		last = detail
-		if ok {
-			return true, fmt.Sprintf("%s · attempt %d", detail, attempt)
+		v := trackerAnnounceAttempt(parent, d, ip, sample, cfg)
+		last = v
+		if v.Reachable {
+			v.Detail += fmt.Sprintf(" · attempt %d", attempt)
+			return v
 		}
-		if verificationHardFailure(detail) {
-			return false, detail + fmt.Sprintf(" · hard fail attempt %d", attempt)
+		if verificationHardFailure(v.Detail) || !failureNeedsCandidates(v.Detail) {
+			v.Detail += fmt.Sprintf(" · attempt %d", attempt)
+			return v
 		}
 		if attempt < retries {
 			timer := time.NewTimer(time.Second)
 			select {
 			case <-parent.Done():
 				timer.Stop()
-				return false, parent.Err().Error()
+				return trackerProbeVerdict{Detail: parent.Err().Error()}
 			case <-timer.C:
 			}
 		}
 	}
-	return false, last
+	return last
 }
 
-func trackerAnnounceAttempt(parent context.Context, d Domain, ip string, sample TrackerSample, cfg Config) (bool, string) {
+func trackerAnnounceAttempt(parent context.Context, d Domain, ip string, sample TrackerSample, cfg Config) trackerProbeVerdict {
 	timeout := time.Duration(cfg.VerifyTimeoutSeconds) * time.Second
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
@@ -176,7 +179,7 @@ func trackerAnnounceAttempt(parent context.Context, d Domain, ip string, sample 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, announceURL, nil)
 	if err != nil {
-		return false, "tracker request error"
+		return trackerProbeVerdict{Detail: "tracker request error"}
 	}
 	req.Header.Set("User-Agent", cfg.Tracker.UserAgent)
 	resp, err := client.Do(req)
@@ -187,15 +190,14 @@ func trackerAnnounceAttempt(parent context.Context, d Domain, ip string, sample 
 		if errors.As(err, &requestErr) {
 			err = requestErr.Err
 		}
-		return false, sanitizeTrackerReason([]byte(err.Error()))
+		return trackerProbeVerdict{Detail: sanitizeTrackerReason([]byte(err.Error()))}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Sprintf("tracker HTTP %d", resp.StatusCode)
+		return trackerProbeVerdict{Detail: fmt.Sprintf("tracker HTTP %d", resp.StatusCode)}
 	}
-	verdict := evaluateTrackerResponse(body)
-	return verdict.Reachable, verdict.Detail
+	return evaluateTrackerResponse(body)
 }
 
 // trackerProbeVerdict deliberately separates candidate reachability from whether
