@@ -65,6 +65,7 @@ type transmissionDomainHealth struct {
 	FailureTorrentIDs      []int
 	LatestFailure          downloaderTrackerFailure
 	LatestForbiddenFailure downloaderTrackerFailure
+	LatestWorkingAt        int64
 }
 
 type transmissionTrackerRuntimeIssue struct {
@@ -307,6 +308,9 @@ func transmissionDomainHealthForTarget(rows []transmissionTrackerStatsRow, targe
 			out.Evaluated++
 			out.Connected++
 			out.Working++
+			if stat.LastAnnounceTime > out.LatestWorkingAt {
+				out.LatestWorkingAt = stat.LastAnnounceTime
+			}
 		case "ConnectedError":
 			out.Evaluated++
 			out.Connected++
@@ -689,6 +693,31 @@ func (a *App) evaluateTransmissionTrackerKeepalive(ctx context.Context, cfg Conf
 }
 
 func (a *App) evaluateTransmissionTrackerKeepaliveForTargets(ctx context.Context, cfg Config, samples map[string]TrackerSample, only map[string]bool) map[string]downloaderTrackerFailure {
+	return a.evaluateTransmissionTrackerKeepaliveWithHealth(ctx, cfg, samples, only, nil)
+}
+
+func transmissionSupportsRetainingMapping(health transmissionDomainHealth, state TrackerKeepaliveRuntime, currentIP string, now time.Time) bool {
+	if currentIP == "" || state.MappingIP != currentIP || health.Working == 0 || health.Working != health.Evaluated || health.LatestWorkingAt <= 0 {
+		return false
+	}
+	success := time.Unix(health.LatestWorkingAt, 0)
+	if now.Before(success) || now.Sub(success) > trackerKeepaliveInterval {
+		return false
+	}
+	if state.RejectedIP == currentIP {
+		rejected, err := time.Parse(time.RFC3339Nano, state.RejectedAt)
+		if err != nil || !success.After(rejected) {
+			return false
+		}
+	}
+	if state.MappingChangedAt == "" {
+		return true
+	}
+	changed, err := time.Parse(time.RFC3339Nano, state.MappingChangedAt)
+	return err == nil && success.After(changed)
+}
+
+func (a *App) evaluateTransmissionTrackerKeepaliveWithHealth(ctx context.Context, cfg Config, samples map[string]TrackerSample, only map[string]bool, healthy map[string]bool) map[string]downloaderTrackerFailure {
 	cfg = a.jobMaintenanceConfig(ctx, cfg)
 	out := make(map[string]downloaderTrackerFailure)
 	if !cfg.Tracker.RealAnnounce || !cfg.Tracker.Transmission.Enabled || len(samples) == 0 {
@@ -840,6 +869,9 @@ func (a *App) evaluateTransmissionTrackerKeepaliveForTargets(ctx context.Context
 			continue
 		}
 		if trackerDomainHealthAcceptable(health) {
+			if healthy != nil && transmissionSupportsRetainingMapping(health, state, currentIP, now) {
+				healthy[domain] = true
+			}
 			state.Attempts = 0
 			state.NextCheck = ""
 			state.NextReannounce = ""

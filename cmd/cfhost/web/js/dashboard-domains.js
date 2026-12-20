@@ -49,7 +49,7 @@ function renderDashboard() {
     ${store.state.hostsClearedAt && !store.config.autoApply ? `<div class="alert warning">${icon('info')}<div><strong>CFHost Hosts 规则已清空</strong><span>自动应用已关闭。下方保留的内部映射尚未写入 Hosts；点击“应用 Hosts”可重新应用。</span></div></div>` : ''}
     <div class="grid cols-4 stat-grid">
       ${statCard('运行状态', store.state.running ? jobLabel(store.state.currentJob) : '空闲', store.state.running ? '任务执行中' : '等待下一次计划任务', 'activity', store.state.running ? '' : 'success', false)}
-      ${statCard('受管域名', counts.total, counts.unverified ? `${counts.unverified} 个状态待确认` : `${counts.ok} 正常 · ${counts.failed} 待处理`, 'globe', 'info', true)}
+      ${statCard('受管域名', counts.total, hostsMaintenanceBlocked() ? `${counts.unverified} 个状态待确认` : `${counts.ok} 正常 · ${counts.failed} 待处理${counts.unverified ? ` · ${counts.unverified} 直连待确认` : ''}`, 'globe', 'info', true)}
       ${statCard('候选 IP', candidate.count, candidate.count ? `最低延迟 ${candidate.bestDelay.toFixed(1)} ms` : '尚未执行测速', 'network', '', true)}
       ${statCard('当前映射', mapped, store.state.lastOptimize ? `最近优化 ${fmtTime(store.state.lastOptimize, true)}` : '尚未完成完整优化', 'host', 'warning', true)}
     </div>
@@ -117,8 +117,10 @@ function renderHealthRows() {
   const mappings = store.state.mappings || {}
   const statuses = store.state.domainStatus || {}
   return domains.slice(0, 8).map(domain => {
-    const ok = !hostsMaintenanceBlocked() && !!mappings[domain.host] && !/stale retained|unresolved/i.test(statuses[domain.host] || '') && !maintenancePauseFor(domain.host)
-    const detail = hostsMaintenanceBlocked() ? '维护暂停，当前状态待确认；保留已有映射' : statuses[domain.host] || (ok ? '映射可用' : '等待验证')
+    const status = statuses[domain.host] || ''
+    const retained = trackerMappingRetained(status)
+    const ok = !hostsMaintenanceBlocked() && !!mappings[domain.host] && !retained && !/stale retained|unresolved/i.test(status) && !maintenancePauseFor(domain.host)
+    const detail = hostsMaintenanceBlocked() ? '维护暂停，当前状态待确认；保留已有映射' : retained ? 'Transmission 回报成功，CFHost 直连未通过，保留映射' : status || (ok ? '映射可用' : '等待验证')
     return `
       <div class="health-row">
         <span class="health-icon" style="color:${ok ? 'var(--success-ink)' : 'var(--warning-ink)'}">${icon(domain.class === 'follow' ? 'sync' : domain.mode === 'tracker' ? 'activity' : 'globe')}</span>
@@ -358,7 +360,7 @@ function filteredDomains() {
     .filter(({ domain }) => {
       if (store.domainFilter === 'tracker' && (domain.mode !== 'tracker' || domain.class === 'follow')) return false
       if (store.domainFilter === 'enabled' && !domain.enabled) return false
-      if (store.domainFilter === 'failed' && !hostsMaintenanceBlocked() && store.state.mappings?.[domain.host] && !/stale retained|unresolved/i.test(store.state.domainStatus?.[domain.host] || '') && !maintenancePauseFor(domain.host)) return false
+      if (store.domainFilter === 'failed' && !hostsMaintenanceBlocked() && store.state.mappings?.[domain.host] && !trackerMappingRetained(store.state.domainStatus?.[domain.host]) && !/stale retained|unresolved/i.test(store.state.domainStatus?.[domain.host] || '') && !maintenancePauseFor(domain.host)) return false
       if (!query) return true
       return [domain.host, domain.follow, domain.class, domain.mode].some(value => String(value || '').toLowerCase().includes(query))
     })
@@ -384,9 +386,10 @@ function domainRowsHTML(domains, filtered) {
     const httpProbe = httpProbeMeta(domain)
     const maintaining = !!store.state?.running && store.state.currentJob === 'maintain' && store.state.currentDomain === domain.host
     const expanded = store.expandedDomainHost === domain.host
+    const retained = trackerMappingRetained(statuses[domain.host])
     const needsAttention = hostsMaintenanceBlocked() || /stale retained|unresolved/i.test(statuses[domain.host] || '')
-    const healthLabel = !domain.enabled ? '停用' : paused ? '维护已暂停' : hostsMaintenanceBlocked() ? '状态待确认' : needsAttention ? '待处理' : ip ? '正常' : '待处理'
-    const healthVariant = !domain.enabled ? '' : paused || needsAttention ? 'warning' : ip ? 'success' : 'warning'
+    const healthLabel = !domain.enabled ? '停用' : paused ? '维护已暂停' : hostsMaintenanceBlocked() ? '状态待确认' : retained ? '直连待确认' : needsAttention ? '待处理' : ip ? '正常' : '待处理'
+    const healthVariant = !domain.enabled ? '' : paused || needsAttention || retained ? 'warning' : ip ? 'success' : 'warning'
     const modeLabel = domain.class === 'follow' ? 'MAP' : domain.mode === 'tracker' ? 'TRK' : 'HTTP'
     const classLabel = domain.class === 'bandwidth' ? 'BW' : domain.class === 'normal' ? '普通' : domain.class === 'follow' ? '跟随' : 'LAT'
     const classVariant = domain.class === 'bandwidth' ? 'success' : domain.class === 'normal' ? 'warning' : domain.class === 'follow' ? 'primary' : 'info'
@@ -411,7 +414,7 @@ function domainRowsHTML(domains, filtered) {
           ['健康记录', `连续失败 ${streak} · 最近成功 ${domainHealth.lastSuccess ? fmtTime(domainHealth.lastSuccess) : '—'}`],
           ['下次重试', domainHealth.nextCheck ? fmtTime(domainHealth.nextCheck) : '按维护计划检查'],
           ['缓存遍历', candidateSweepText(domain.host)],
-          ['失败类别', ({'configuration-or-authentication': '配置或认证', 'rate-limit': '站点限流', 'application-response': '业务响应未通过', network: '网络连接', http: 'HTTP 响应', unresolved: '尚未解决'})[domainHealth.failureClass] || '—'],
+          ['失败类别', ({'configuration-or-authentication': '配置或认证', 'rate-limit': '站点限流', 'application-response': '业务响应未通过', 'restricted-edge': 'Cloudflare 边缘 IP 受限', dns: 'DNS 解析', tcp: 'TCP 建连', tls: 'TLS 握手', redirect: '跳转策略', 'http-transport': 'HTTP 请求或响应传输', 'upstream-http': '上游 HTTP 失败', network: '网络连接', http: 'HTTP 响应', unresolved: '尚未解决'})[domainHealth.failureClass] || '—'],
         ]
 
     return `

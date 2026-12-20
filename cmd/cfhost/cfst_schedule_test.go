@@ -14,6 +14,10 @@ import (
 )
 
 func fakeLimitedCFST(t *testing.T, a *App) {
+	fakeLimitedCFSTWithIP(t, a, "104.16.0.2")
+}
+
+func fakeLimitedCFSTWithIP(t *testing.T, a *App, ip string) {
 	t.Helper()
 	a.cfstBin = filepath.Join(a.dataDir, "fake-cfst")
 	// Each invocation leaves evidence. No real network request is made.
@@ -28,6 +32,7 @@ done
 printf 'ip,sent,received,loss,delay,speed,colo\n104.16.0.2,4,4,0,35,0,SIN\n' > "$latency"
 echo 'CFST_RATE_LIMIT status=429 retry_after="3600"'
 `
+	script = strings.ReplaceAll(script, "104.16.0.2", ip)
 	if err := os.WriteFile(a.cfstBin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

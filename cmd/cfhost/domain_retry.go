@@ -13,8 +13,12 @@ func domainCheckDue(h DomainHealth, now time.Time) bool {
 }
 
 func failureNeedsCandidates(detail string) bool {
-	s := strings.ToLower(detail)
-	return !strings.Contains(s, "reference unavailable") && !strings.Contains(s, "reference invalid") && !strings.Contains(s, "invalid custom http") && !strings.Contains(s, "sample missing") && httpStatusCodeFromDetail(detail) != 401 && httpStatusCodeFromDetail(detail) != 429 && !strings.Contains(s, "response did not match configured pattern")
+	switch domainFailureClass(detail) {
+	case "rate-limit", "configuration-or-authentication", "application-response":
+		return false
+	default:
+		return true
+	}
 }
 
 func domainOutcome(h DomainHealth, passed bool, detail string, now time.Time, cfg Config, host string) DomainHealth {
@@ -88,21 +92,38 @@ func repairCandidates(cached []Candidate, mappings map[string]string, cfg Config
 }
 
 func domainFailureClass(detail string) string {
-	class := "unresolved"
 	s := strings.ToLower(detail)
+	// Text beyond final= is diagnostic context and must not take part in policy.
+	s, _, _ = strings.Cut(s, " final=")
+	status := httpStatusCodeFromDetail(s)
 	switch {
-	case httpStatusCodeFromDetail(detail) == 429:
-		class = "rate-limit"
-	case strings.Contains(s, "response did not match configured pattern"):
-		class = "application-response"
-	case !failureNeedsCandidates(detail):
-		class = "configuration-or-authentication"
+	case status == 429:
+		return "rate-limit"
+	case status == 401 || status == 407 || strings.Contains(s, "reference unavailable") || strings.Contains(s, "reference invalid") || strings.Contains(s, "invalid custom http") || strings.Contains(s, "sample missing") || strings.Contains(s, "request invalid") || strings.Contains(s, "request error"):
+		return "configuration-or-authentication"
+	case strings.Contains(s, "response did not match configured pattern") || strings.Contains(s, "response exceeds probe limit") || strings.HasPrefix(s, "announce rejected ·") || strings.HasPrefix(s, "tracker replied · candidate reachable"):
+		return "application-response"
+	case status == 403 && strings.Contains(s, " · cloudflare 1034"):
+		return "restricted-edge"
+	case strings.HasPrefix(s, "dns lookup "):
+		return "dns"
+	case strings.HasPrefix(s, "tls handshake "):
+		return "tls"
+	case strings.HasPrefix(s, "tcp connection ") || strings.Contains(s, "shared ip tcp failure"):
+		return "tcp"
+	case strings.HasPrefix(s, "redirect rejected"):
+		return "redirect"
+	case status >= 500:
+		return "upstream-http"
+	case strings.HasPrefix(s, "http request ") || strings.HasPrefix(s, "http response body "):
+		return "http-transport"
+	case status != 0 || strings.Contains(s, "http"):
+		return "http"
 	case strings.Contains(s, "timeout") || strings.Contains(s, "deadline") || strings.Contains(s, "connection"):
-		class = "network"
-	case strings.Contains(s, "http"):
-		class = "http"
+		return "network"
+	default:
+		return "unresolved"
 	}
-	return class
 }
 
 // Keep still-fresh evidence from earlier scans. Replacing a duplicate never

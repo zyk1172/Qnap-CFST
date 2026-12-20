@@ -12,11 +12,13 @@ import (
 
 func TestCandidateBatchesResumeAfterRestartBeforeNewScan(t *testing.T) {
 	a, cfg := newRegressionApp(t)
-	fakeLimitedCFST(t, a)
+	fakeLimitedCFSTWithIP(t, a, "127.42.0.15")
 	cfg.Verify.CandidateLimit = 10
-	cfg.Domains = []Domain{{Host: "offline.example", Class: "latency", Mode: "http", Endpoint: "/%", Enabled: true}}
+	cfg.Verify.HTTPRetries = 1
+	cfg.VerifyTimeoutSeconds = 1
+	cfg.Domains = []Domain{{Host: "offline.example", Class: "latency", Mode: "http", Endpoint: "/", Enabled: true}}
 	for i := 1; i <= 13; i++ {
-		a.state.Candidates = append(a.state.Candidates, Candidate{IP: fmt.Sprintf("104.16.0.%d", i), ObservedAt: time.Now().Format(time.RFC3339)})
+		a.state.Candidates = append(a.state.Candidates, Candidate{IP: fmt.Sprintf("127.42.0.%d", i), ObservedAt: time.Now().Format(time.RFC3339)})
 	}
 	_ = a.runDomainMaintenance(context.Background(), cfg, "offline.example")
 	if got := a.cachedCandidatesRemaining("offline.example"); got != 3 {
@@ -33,7 +35,7 @@ func TestCandidateBatchesResumeAfterRestartBeforeNewScan(t *testing.T) {
 	restarted.cfstBin = a.cfstBin
 	restarted.loadState()
 	batch := restarted.candidateBatch(restarted.state.Candidates, cfg.Domains[0], "", cfg)
-	if len(batch) != 3 || batch[0].IP == "104.16.0.1" {
+	if len(batch) != 3 || batch[0].IP == "127.42.0.1" {
 		t.Fatalf("repeated first batch: %+v", batch)
 	}
 	_ = restarted.runDomainMaintenance(context.Background(), cfg, "offline.example")

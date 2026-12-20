@@ -198,12 +198,13 @@ func TestManualAPIEndpointsScheduleBoundedVerification(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			a, cfg := newRegressionApp(t)
 			cfg.Verify.CandidateLimit = 1
-			cfg.Domains = []Domain{{Host: "offline.example", Class: "latency", Mode: "http", Endpoint: "/%", Enabled: true}}
+			cfg.VerifyTimeoutSeconds = 1
+			cfg.Domains = []Domain{{Host: "offline.example", Class: "latency", Mode: "http", Endpoint: "/", Enabled: true}}
 			a.config = cfg
 			for i := 1; i <= 3; i++ {
-				a.state.Candidates = append(a.state.Candidates, Candidate{IP: fmt.Sprintf("192.0.2.%d", i), SpeedMB: 1, ObservedAt: time.Now().Format(time.RFC3339)})
+				a.state.Candidates = append(a.state.Candidates, Candidate{IP: fmt.Sprintf("127.42.0.%d", i), SpeedMB: 1, ObservedAt: time.Now().Format(time.RFC3339)})
 			}
-			fakeLimitedCFST(t, a)
+			fakeLimitedCFSTWithIP(t, a, "127.42.0.15")
 			w := httptest.NewRecorder()
 			a.routes().ServeHTTP(w, httptest.NewRequest("POST", "/api/"+kind, strings.NewReader(`{"host":"offline.example"}`)))
 			if w.Code != 202 {

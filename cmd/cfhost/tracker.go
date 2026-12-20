@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -182,20 +181,14 @@ func trackerAnnounceAttempt(parent context.Context, d Domain, ip string, sample 
 		return trackerProbeVerdict{Detail: "tracker request error"}
 	}
 	req.Header.Set("User-Agent", cfg.Tracker.UserAgent)
-	resp, err := client.Do(req)
-	if err != nil {
-		// url.Error includes the full announce URL, including credentials. Keep
-		// the underlying connection error for the user-facing probe detail.
-		var requestErr *url.Error
-		if errors.As(err, &requestErr) {
-			err = requestErr.Err
-		}
-		return trackerProbeVerdict{Detail: sanitizeTrackerReason([]byte(err.Error()))}
+	resp, failure := doProbeRequest(client, req)
+	if failure != "" {
+		return trackerProbeVerdict{Detail: failure}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
 	if resp.StatusCode != http.StatusOK {
-		return trackerProbeVerdict{Detail: fmt.Sprintf("tracker HTTP %d", resp.StatusCode)}
+		return trackerProbeVerdict{Detail: fmt.Sprintf("tracker HTTP %d", resp.StatusCode) + edgeFailureDetail(resp, body)}
 	}
 	return evaluateTrackerResponse(body)
 }
