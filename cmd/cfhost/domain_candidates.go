@@ -14,10 +14,14 @@ const (
 
 type domainIPLookup func(context.Context, string, string) ([]netip.Addr, error)
 
-var carrierGradeNAT = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	carrierGradeNAT = netip.MustParsePrefix("100.64.0.0/10")
+	dnsFakeIPRange  = netip.MustParsePrefix("198.18.0.0/15")
+)
 
 func eligibleDomainIP(ip netip.Addr, ipv6 bool) bool {
-	return ip.IsGlobalUnicast() && !ip.IsPrivate() && ip.Zone() == "" && ip.Is6() == ipv6 && !carrierGradeNAT.Contains(ip)
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && ip.Zone() == "" && ip.Is6() == ipv6 &&
+		!carrierGradeNAT.Contains(ip) && !dnsFakeIPRange.Contains(ip)
 }
 
 // DNS results are bounded hints for one traversal of one domain. Keep them out

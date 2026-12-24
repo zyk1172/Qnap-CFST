@@ -13,7 +13,11 @@ func domainCheckDue(h DomainHealth, now time.Time) bool {
 }
 
 func failureNeedsCandidates(detail string) bool {
-	switch domainFailureClass(detail) {
+	return failureClassNeedsCandidates(domainFailureClass(detail))
+}
+
+func failureClassNeedsCandidates(class string) bool {
+	switch class {
 	case "rate-limit", "configuration-or-authentication", "application-response":
 		return false
 	default:

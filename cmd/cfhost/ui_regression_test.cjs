@@ -212,17 +212,19 @@ test('a retained Transmission mapping stays visible as direct verification pendi
   const host = 'tracker.example'
   f.store.config.domains = [{ host, enabled: true, class: 'latency', mode: 'tracker' }]
   f.store.state.mappings = { [host]: '104.16.0.1' }
-  f.store.state.domainStatus = { [host]: 'retained · 104.16.0.1 · Transmission announce accepted · direct probe failed · TLS handshake failed' }
+  f.store.state.domainStatus = { [host]: 'retained · 104.16.0.1 · Transmission announce accepted · direct unconfirmed · TLS handshake failed' }
   f.store.state.domainHealth = { [host]: { failureClass: 'tls' } }
   f.store.expandedDomainHost = host
   const counts = vm.runInContext('statusCounts()', f.context)
   assert.equal(counts.ok, 0)
   assert.equal(counts.failed, 0)
   assert.equal(counts.unverified, 1)
-  assert.match(vm.runInContext('renderHealthRows()', f.context), /Transmission 回报成功，CFHost 直连未通过/)
+  assert.match(vm.runInContext('renderHealthRows()', f.context), /Transmission 回报成功，CFHost 直连待确认/)
   const rows = vm.runInContext('domainRowsHTML(store.config.domains, store.config.domains)', f.context)
   assert.match(rows, /直连待确认/)
   assert.match(rows, /TLS 握手/)
+  f.store.state.domainStatus[host] = f.store.state.domainStatus[host].replace('direct unconfirmed', 'direct probe failed')
+  assert.equal(vm.runInContext('statusCounts().unverified', f.context), 1)
 })
 
 test('paused logs ignore new live log lines', () => {

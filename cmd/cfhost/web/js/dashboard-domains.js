@@ -120,7 +120,7 @@ function renderHealthRows() {
     const status = statuses[domain.host] || ''
     const retained = trackerMappingRetained(status)
     const ok = !hostsMaintenanceBlocked() && !!mappings[domain.host] && !retained && !/stale retained|unresolved/i.test(status) && !maintenancePauseFor(domain.host)
-    const detail = hostsMaintenanceBlocked() ? '维护暂停，当前状态待确认；保留已有映射' : retained ? 'Transmission 回报成功，CFHost 直连未通过，保留映射' : status || (ok ? '映射可用' : '等待验证')
+    const detail = hostsMaintenanceBlocked() ? '维护暂停，当前状态待确认；保留已有映射' : retained ? 'Transmission 回报成功，CFHost 直连待确认，保留映射' : status || (ok ? '映射可用' : '等待验证')
     return `
       <div class="health-row">
         <span class="health-icon" style="color:${ok ? 'var(--success-ink)' : 'var(--warning-ink)'}">${icon(domain.class === 'follow' ? 'sync' : domain.mode === 'tracker' ? 'activity' : 'globe')}</span>
@@ -413,7 +413,7 @@ function domainRowsHTML(domains, filtered) {
           ['CFHost 探测', domain.mode === 'tracker' ? sample.label : httpProbe.label],
           ['健康记录', `连续失败 ${streak} · 最近成功 ${domainHealth.lastSuccess ? fmtTime(domainHealth.lastSuccess) : '—'}`],
           ['下次重试', domainHealth.nextCheck ? fmtTime(domainHealth.nextCheck) : '按维护计划检查'],
-          ['缓存遍历', candidateSweepText(domain.host)],
+          ['候选遍历', candidateSweepText(domain.host)],
           ['失败类别', ({'configuration-or-authentication': '配置或认证', 'rate-limit': '站点限流', 'application-response': '业务响应未通过', 'restricted-edge': 'Cloudflare 边缘 IP 受限', dns: 'DNS 解析', tcp: 'TCP 建连', tls: 'TLS 握手', redirect: '跳转策略', 'http-transport': 'HTTP 请求或响应传输', 'upstream-http': '上游 HTTP 失败', network: '网络连接', http: 'HTTP 响应', unresolved: '尚未解决'})[domainHealth.failureClass] || '—'],
         ]
 

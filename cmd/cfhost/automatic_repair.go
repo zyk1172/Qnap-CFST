@@ -19,6 +19,7 @@ type AutomaticDomainWork struct {
 	CurrentIP    string   `json:"currentIP,omitempty"`
 	SkipIP       string   `json:"skipIP,omitempty"`
 	Ranked       bool     `json:"ranked,omitempty"`
+	AfterRefresh bool     `json:"afterRefresh,omitempty"`
 	Candidates   bool     `json:"candidates"`
 	LastDetail   string   `json:"lastDetail,omitempty"`
 	LastAttempt  string   `json:"lastAttempt,omitempty"`
@@ -158,7 +159,7 @@ type automaticDomainResult struct {
 }
 
 func trackerPreservedStatus(r automaticDomainResult) string {
-	return "retained · " + r.IP + " · Transmission announce accepted · direct probe failed · " + r.Detail
+	return "retained · " + r.IP + " · Transmission announce accepted · direct unconfirmed · " + r.Detail
 }
 
 func trackerPreservedOutcome(health DomainHealth, detail string, now time.Time) DomainHealth {
@@ -206,7 +207,9 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 	failure, reported := downloader[d.Host]
 	rejectedByDownloader := reported && (failure.Hard || downloaderFailureIsNewer(failure, health.LastSuccess))
 	protectTracker := d.Mode == "tracker" && r.IP != "" && gate.healthyTrackers[d.Host] && !rejectedByDownloader
-	if !r.Work.Candidates || protectTracker {
+	// An ordinary repair can receive fresh downloader feedback on a later
+	// slice. Optimize and refresh handoffs must still check candidates first.
+	if !r.Work.Candidates || (protectTracker && !r.Work.Ranked && !r.Work.AfterRefresh) {
 		if r.IP != "" {
 			if rejectedByDownloader {
 				r.Work.LastDetail = "downloader reported tracker connection failure · " + failure.Detail
@@ -225,22 +228,25 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 					return r
 				}
 				r.Work.LastDetail = detail
-				if protectTracker {
-					r.Done = true
-					r.Preserved = true
-					r.Detail = detail
-					return r
-				}
 			}
 			if !failureNeedsCandidates(r.Work.LastDetail) {
 				r.Done = true
 				r.Detail = r.Work.LastDetail
 				return r
 			}
+			if protectTracker {
+				r.Done = true
+				r.Preserved = true
+				r.Detail = r.Work.LastDetail
+				return r
+			}
 		}
 		r.Work.Candidates = true
 	}
-	priority := domainCandidateHints(ctx, cfg, d, &r.Work, health, a.lookupDomainIPs, time.Now())
+	var priority []Candidate
+	if !r.Work.Ranked {
+		priority = domainCandidateHints(ctx, cfg, d, &r.Work, health, a.lookupDomainIPs, time.Now())
+	}
 	if ctx.Err() != nil {
 		return r
 	}
@@ -331,10 +337,18 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 				r.Detail = "retained after optimize · " + detail
 				return r
 			}
+			if !failureNeedsCandidates(detail) {
+				r.Done = true
+				r.Detail = detail
+				return r
+			}
 		}
 	}
 	r.Done = true
-	r.NeedsRefresh = true
+	// A refresh or complete optimization gets to test alternatives first.
+	// If none passes, keep a healthy downloader mapping without another scan.
+	r.Preserved = protectTracker
+	r.NeedsRefresh = !protectTracker
 	r.Detail = r.Work.LastDetail
 	if r.Detail == "" {
 		if r.Work.DNSFailed {
@@ -382,12 +396,18 @@ func (a *App) runAutomaticRepairWithPolicy(ctx context.Context, cfg Config, poli
 	hadReady := len(a.state.CandidateRefresh.ReadyTargets) > 0
 	readyAt, _ := time.Parse(time.RFC3339Nano, a.state.CandidateRefresh.FinishedAt)
 	for _, host := range a.state.CandidateRefresh.ReadyTargets {
-		lastSuccess, _ := time.Parse(time.RFC3339Nano, health[host].LastSuccess)
+		h := health[host]
+		lastSuccess, _ := time.Parse(time.RFC3339Nano, h.LastSuccess)
 		if !optimizing && !readyAt.IsZero() && lastSuccess.After(readyAt) {
 			continue
 		}
+		// Newly measured IPs cannot resolve site-wide failures. The normal
+		// sweep will retry them after the domain's backoff expires.
+		if !domainCheckDue(h, started) && !failureClassNeedsCandidates(h.FailureClass) {
+			continue
+		}
 		if d, ok := configuredDomain(cfg, host); ok && d.Enabled && !isFollowDomain(d) && !maintenancePaused(d, health) {
-			work[host] = AutomaticDomainWork{Key: automaticWorkKey(cfg, d, current[host]), CurrentIP: current[host], SkipIP: current[host], Candidates: true}
+			work[host] = AutomaticDomainWork{Key: automaticWorkKey(cfg, d, current[host]), CurrentIP: current[host], SkipIP: current[host], AfterRefresh: true, Candidates: true}
 			if optimizing {
 				w := work[host]
 				w.SkipIP = ""

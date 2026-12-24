@@ -55,7 +55,7 @@ const GUIDE_CHAPTERS = [
       <ol>
         <li>在「设置 → Hosts 与 Tracker」启用使用的 Transmission 或 qBittorrent 客户端，填写 CFHost 容器可访问的 RPC 或 WebUI 地址及认证信息。独立的 bridge 容器内，<code>127.0.0.1</code> 指向 CFHost 自身。</li>
         <li>需要验证真实 Tracker 时打开「Tracker 真实 announce」。启用自动样本发现后，程序为受管 Tracker 从已完成任务中选择合适的样本。在域名详情检查样本来源和测试结果，缺样本时检查下载器地址、认证、任务状态和 Tracker 域名是否匹配。</li>
-        <li>真实探测面向 HTTPS Tracker 和 v1 info-hash。域名页会区分「Tracker 已接受汇报」「候选可达，汇报被拒」和「候选可达，汇报未确认」。Transmission 最近的实际回报健康但 CFHost 直连未通过时，保留原映射并显示「直连待确认」。Transmission 的保活功能在符合条件时可请求下载器重新汇报。</li>
+        <li>真实探测面向 HTTPS Tracker 和 v1 info-hash。域名页会区分「Tracker 已接受汇报」「候选可达，汇报被拒」和「候选可达，汇报未确认」。普通 Repair 遇到可换 IP 的故障时，可依据 Transmission 的近期成功回报保留原映射，显示「直连待确认」。完整优化和候选刷新后会先验证候选。限流、认证失败或业务拒绝会结束本轮探测并进入退避。</li>
       </ol>
     `,
   },
@@ -66,7 +66,7 @@ const GUIDE_CHAPTERS = [
       <dl class="guide-definitions">
         <div><dt>智能 Repair</dt><dd>先检查当前 IP。延迟策略会优先尝试该域名最近验证成功的地址和最多两个 DNS 地址，再使用共享候选。域名专用地址沿用每批配额，默认每批最多试 3 个。重启后继续剩余候选。手动维护会在遍历后按配置复查首个临时失败的地址。后台 CFST 生成候选时，域名维护仍可继续。</dd></div>
         <div><dt>单域名维护</dt><dd>用于某一站点异常，或刚修改其路径、凭据、跟随关系时。该操作仅重新处理目标域名及其跟随关系。</dd></div>
-        <div><dt>完整优化</dt><dd>重新测速并为域名选择映射，适合首次建立候选或需要全量重选时。耗时通常比 Repair 长，周期性完整优化默认关闭。</dd></div>
+        <div><dt>完整优化</dt><dd>重新测速并按共享候选的实测排名验证域名，适合首次建立候选或需要全量重选时。耗时通常比 Repair 长，周期性完整优化默认关闭。</dd></div>
         <div><dt>手动强制测速</dt><dd>更新候选池，生成候选后仍需执行域名维护或优化。手动维护可以越过程序内部的等待与暂停，真实超时、服务端限流、Hosts 校验和任务互斥仍生效。</dd></div>
         <div><dt>应用 Hosts</dt><dd>将当前映射写入 CFHost 受管区块。程序原地写入、有写前备份和写后校验，其他规则保持原样。</dd></div>
         <div><dt>全部清空</dt><dd>概览快捷操作中可移除全部 CFHost 受管 Hosts 规则，并持久关闭自动应用，保留其他规则、域名配置和候选。检查结果后可手动「应用 Hosts」恢复受管映射。</dd></div>

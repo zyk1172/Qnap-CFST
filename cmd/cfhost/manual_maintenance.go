@@ -133,7 +133,7 @@ func (a *App) continueManual(ctx context.Context, cfg Config, policy automaticRe
 	if refreshDue {
 		for _, host := range req.RefreshTargets {
 			if d, ok := configuredDomain(cfg, host); ok && d.Enabled && !isFollowDomain(d) {
-				req.Pending[host] = AutomaticDomainWork{Candidates: true, SkipIP: current[host], CurrentIP: current[host], Key: automaticWorkKey(cfg, d, current[host])}
+				req.Pending[host] = AutomaticDomainWork{Candidates: true, AfterRefresh: true, SkipIP: current[host], CurrentIP: current[host], Key: automaticWorkKey(cfg, d, current[host])}
 			}
 		}
 		req.RefreshTargets = nil

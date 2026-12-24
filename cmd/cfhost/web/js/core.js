@@ -490,7 +490,7 @@ function budgetWaitUntil(message) {
 }
 
 function trackerMappingRetained(status) {
-  return /^retained · \S+ · Transmission announce accepted · direct probe failed · /i.test(status || '')
+  return /^retained · \S+ · Transmission announce accepted · direct (?:unconfirmed|probe failed) · /i.test(status || '')
 }
 
 function statusCounts() {

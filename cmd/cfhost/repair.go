@@ -351,8 +351,17 @@ func (a *App) resolvePendingWithProgress(ctx context.Context,cfg Config,samples 
 			if len(checked)>0 {checked[0][p.Domain.Host]=true}
 			ok,detail:=a.verifyDomain(domainCtx,p.Domain,candidate.IP,cfg,samples)
 			lastDetail=detail
-			if domainCtx.Err()==nil {a.recordCandidateAttempt(p.Domain.Host,candidate,ok)}
-			if !ok { if !failureNeedsCandidates(detail) {p.Refreshable=false; break}; continue }
+			if domainCtx.Err() != nil {
+				break
+			}
+			if !ok && !failureNeedsCandidates(detail) {
+				p.Refreshable = false
+				break
+			}
+			a.recordCandidateAttempt(p.Domain.Host, candidate, ok)
+			if !ok {
+				continue
+			}
 			mappings[p.Domain.Host]=candidate.IP
 			statuses[p.Domain.Host]="verified · "+candidate.IP+" · "+detail
 			a.appendLog("%s -> %s (%s)",p.Domain.Host,candidate.IP,detail)
