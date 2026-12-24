@@ -181,9 +181,15 @@ func (a *App) runDomainMaintenance(ctx context.Context, cfg Config, host string)
 			probeAttempted=true
 			ok, detail := a.verifyDomain(ctx, d, candidate.IP, cfg, samples)
 			lastDetail = detail
-			if ctx.Err()==nil {a.recordCandidateAttempt(d.Host,candidate,ok)}
+			if ctx.Err() != nil {
+				return false, detail
+			}
+			if !ok && !failureNeedsCandidates(detail) {
+				configurationFailure = detail
+				return false, detail
+			}
+			a.recordCandidateAttempt(d.Host, candidate, ok)
 			if !ok {
-				if !failureNeedsCandidates(detail) {configurationFailure=detail;return false,detail}
 				continue
 			}
 			mappings[d.Host] = candidate.IP

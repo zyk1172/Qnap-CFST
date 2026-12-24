@@ -375,11 +375,13 @@ func TestMaintenanceSynchronizesOnlyDirectFollowers(t *testing.T) {
 
 func TestFailedMaintenanceRetainsDependentFollowMapping(t *testing.T) {
 	a, cfg := newRegressionApp(t)
+	cfg.Verify.HTTPRetries = 1
+	cfg.VerifyTimeoutSeconds = 1
 	cfg.Domains = []Domain{
-		{Host: "origin.example", Class: "latency", Mode: "http", Endpoint: "/%", Enabled: true},
+		{Host: "origin.example", Class: "latency", Mode: "http", Endpoint: "/", Enabled: true},
 		{Host: "alias.example", Follow: "origin.example", Class: "follow", Mode: "http", Enabled: true},
 	}
-	a.state.Mappings = map[string]string{"origin.example": "104.16.0.1", "alias.example": "104.16.0.1"}
+	a.state.Mappings = map[string]string{"origin.example": "127.42.0.1", "alias.example": "127.42.0.1"}
 	a.cfstBin = filepath.Join(a.dataDir, "cfst")
 	if err := os.WriteFile(a.cfstBin, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
@@ -387,7 +389,7 @@ func TestFailedMaintenanceRetainsDependentFollowMapping(t *testing.T) {
 	if err := a.runDomainMaintenance(context.Background(), cfg, "origin.example"); err == nil {
 		t.Fatal("expected failed maintenance")
 	}
-	if a.state.Mappings["origin.example"] != "104.16.0.1" || a.state.Mappings["alias.example"] != "104.16.0.1" {
+	if a.state.Mappings["origin.example"] != "127.42.0.1" || a.state.Mappings["alias.example"] != "127.42.0.1" {
         t.Fatal("failed maintenance must retain target and follower")
     }
     if !strings.Contains(a.state.DomainStatus["origin.example"], "manual unresolved") { t.Fatal("failure must stay visible") }

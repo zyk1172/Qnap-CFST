@@ -157,7 +157,7 @@ func verifyHTTPConnectivity(parent context.Context, d Domain, ip string, cfg Con
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > cfg.Verify.MaxRedirects {
-				return fmt.Errorf("too many redirects")
+				return errProbeRedirect
 			}
 			return nil
 		},
@@ -167,14 +167,15 @@ func verifyHTTPConnectivity(parent context.Context, d Domain, ip string, cfg Con
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+d.Host+endpoint, nil)
 	if err != nil { return false, "request error" }
 	req.Header.Set("User-Agent", "CFHost/"+cfhostVersion)
-	resp, err := client.Do(req)
-	if err != nil { return false, err.Error() }
+	resp, failure := doProbeRequest(client, req)
+	if failure != "" { return false, failure }
 	defer resp.Body.Close()
-	_, _ = io.CopyN(io.Discard, resp.Body, 4096)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, edgeErrorReadLimit))
 
 	ok, detail := evaluateHTTPConnectivityStatus(resp.StatusCode)
+	detail += edgeFailureDetail(resp, body)
 	if resp.Request != nil && resp.Request.URL != nil {
-		detail = fmt.Sprintf("%s final=%s", detail, resp.Request.URL.String())
+		detail = fmt.Sprintf("%s final=%s://%s", detail, resp.Request.URL.Scheme, resp.Request.URL.Host)
 	}
 	return ok, detail
 }
@@ -232,7 +233,7 @@ func verifyHTTPDomain(parent context.Context, d Domain, ip string, cfg Config) (
 		ok, detail := strictHTTPAttempt(parent, d, ip, cfg)
 		last = detail
 		if ok { return true, detail + fmt.Sprintf(" · attempt %d", attempt) }
-		if verificationHardFailure(detail) {
+		if verificationHardFailure(detail) || !failureNeedsCandidates(detail) {
 			return false, detail + fmt.Sprintf(" · hard fail attempt %d", attempt)
 		}
 		if attempt < cfg.Verify.HTTPRetries {
@@ -266,7 +267,7 @@ func strictHTTPAttempt(parent context.Context, d Domain, ip string, cfg Config) 
 		Transport: transport,
 		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > cfg.Verify.MaxRedirects { return fmt.Errorf("too many redirects") }
+			if len(via) > cfg.Verify.MaxRedirects { return errProbeRedirect }
 			return nil
 		},
 	}
@@ -275,13 +276,19 @@ func strictHTTPAttempt(parent context.Context, d Domain, ip string, cfg Config) 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+d.Host+endpoint, nil)
 	if err != nil { return false, "request error" }
 	req.Header.Set("User-Agent", "CFHost/"+cfhostVersion)
-	resp, err := client.Do(req)
-	if err != nil { return false, err.Error() }
+	resp, failure := doProbeRequest(client, req)
+	if failure != "" { return false, failure }
 	defer resp.Body.Close()
 
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
-	if readErr != nil { return false, "body read failed: " + readErr.Error() }
-	return evaluateStrictHTTPResponse(resp.StatusCode, body, resp.Request.URL.String(), cfg)
+	if readErr != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 { return false, "HTTP response body read failed" }
+	finalURL := resp.Request.URL.Scheme + "://" + resp.Request.URL.Host
+	ok, detail := evaluateStrictHTTPResponse(resp.StatusCode, body, finalURL, cfg)
+	// Keep the edge code ahead of the diagnostic URL and any persisted user data.
+	if edge := edgeFailureDetail(resp, body); edge != "" {
+		detail = fmt.Sprintf("HTTP %d%s final=%s", resp.StatusCode, edge, finalURL)
+	}
+	return ok, detail
 }
 
 func evaluateStrictHTTPResponse(status int, body []byte, finalURL string, cfg Config) (bool, string) {

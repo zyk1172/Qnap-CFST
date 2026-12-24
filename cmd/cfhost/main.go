@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ type App struct {
 	containerHostsMu sync.Mutex
 	containerCleanupCursor int
 	cfstMu    sync.Mutex
+	lookupDomainIPs domainIPLookup
 	config    Config
 	state     RuntimeState
 	dataDir   string
@@ -30,6 +32,7 @@ type App struct {
 type DomainHealth struct {
 	FailureStreak int    `json:"failureStreak"`
 	LastSuccess   string `json:"lastSuccess"`
+	LastVerifiedIP string `json:"lastVerifiedIP,omitempty"`
 	LastFailure   string `json:"lastFailure"`
 	NextCheck string `json:"nextCheck,omitempty"`
 	FailureClass string `json:"failureClass,omitempty"`
@@ -126,6 +129,7 @@ func main() {
 	cfg, err := loadConfig(dataDir)
 	if err != nil { log.Fatal(err) }
 	app := &App{
+		lookupDomainIPs: net.DefaultResolver.LookupNetIP,
 		config: cfg, dataDir:dataDir, cfstBin:getenv("CFST_BIN","cfst"),
 		state: RuntimeState{Mappings:map[string]string{}, DomainStatus:map[string]string{}, DomainHealth:map[string]DomainHealth{}, HTTPProbe:map[string]HTTPProbeRuntime{}, TrackerSamples:map[string]TrackerSampleRuntime{}, TrackerKeepalive:map[string]TrackerKeepaliveRuntime{}},
 	}

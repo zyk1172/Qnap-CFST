@@ -186,28 +186,28 @@ func customProbeAttempt(ctx context.Context, d Domain, client *http.Client, base
 	// Even custom headers such as X-API-Key must never cross scheme, host or port.
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) > 10 {
-			return errors.New("too many redirects")
+			return errProbeRedirect
 		}
 		if next.URL.Scheme != "https" || !strings.EqualFold(next.URL.Host, origin.Host) || next.URL.Scheme != origin.Scheme {
-			return errors.New("redirect outside probe origin")
+			return errProbeRedirect
 		}
 		return nil
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return false, "custom HTTP request timed out or cancelled"
-		}
-		return false, "custom HTTP request failed (connection, TLS or redirect)"
+	resp, failure := doProbeRequest(client, req)
+	if failure != "" {
+		return false, failure
 	}
 	defer resp.Body.Close()
 	result := fmt.Sprintf("HTTP %d", resp.StatusCode)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false, result + " · custom probe rejected status"
+		return false, probeResponseStatus(resp) + " · custom probe rejected status"
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeBytes+1))
-	if err != nil || len(data) > maxProbeBytes {
-		return false, result + " · response unavailable or exceeds limit"
+	if err != nil {
+		return false, "HTTP response body read failed"
+	}
+	if len(data) > maxProbeBytes {
+		return false, result + " · response exceeds probe limit"
 	}
 	if blockPatterns != "" {
 		pattern, err := regexp.Compile("(?i)" + blockPatterns)

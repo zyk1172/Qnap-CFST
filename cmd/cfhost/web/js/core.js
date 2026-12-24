@@ -379,7 +379,7 @@ function updateShellStatus() {
   const error = store.state?.lastError
   const waitingUntil = budgetWaitUntil(error)
   const counts = statusCounts()
-  const unresolved = counts.failed > 0
+  const unresolved = counts.failed > 0 || counts.unverified > 0
   const text = blocked ? '维护已暂停' : running
     ? jobLabel(store.state.currentJob)
     : waitingUntil ? '等待自动测速间隔'
@@ -396,7 +396,7 @@ function updateShellStatus() {
     : error
       ? String(error)
       : unresolved
-        ? `${counts.failed} 个域名当前无映射`
+        ? [counts.failed && `${counts.failed} 个域名待处理`, counts.unverified && `${counts.unverified} 个域名直连待确认`].filter(Boolean).join(' · ')
         : store.state?.lastSuccess
           ? `最近成功 ${fmtTime(store.state.lastSuccess, true)}`
           : 'CFHost Service'
@@ -489,14 +489,25 @@ function budgetWaitUntil(message) {
   return match && Number.isFinite(Date.parse(match[1])) ? match[1] : ''
 }
 
+function trackerMappingRetained(status) {
+  return /^retained · \S+ · Transmission announce accepted · direct (?:unconfirmed|probe failed) · /i.test(status || '')
+}
+
 function statusCounts() {
   const domains = store.config.domains || []
   const enabled = domains.filter(domain => domain.enabled)
   if (hostsMaintenanceBlocked()) return { total: enabled.length, ok: 0, failed: 0, unverified: enabled.length, disabled: domains.length - enabled.length }
   const mapped = store.state.mappings || {}
   const statuses = store.state.domainStatus || {}
-  const ok = enabled.filter(domain => !!mapped[domain.host] && !/stale retained|unresolved/i.test(statuses[domain.host] || '') && !maintenancePauseFor(domain.host)).length
-  return { total: enabled.length, ok, failed: Math.max(enabled.length - ok, 0), unverified: 0, disabled: domains.length - enabled.length }
+  let ok = 0
+  let unverified = 0
+  for (const domain of enabled) {
+    const status = statuses[domain.host] || ''
+    if (!mapped[domain.host] || maintenancePauseFor(domain.host)) continue
+    if (trackerMappingRetained(status)) unverified++
+    else if (!/stale retained|unresolved/i.test(status)) ok++
+  }
+  return { total: enabled.length, ok, failed: enabled.length - ok - unverified, unverified, disabled: domains.length - enabled.length }
 }
 
 function trackerSampleMeta(domain) {

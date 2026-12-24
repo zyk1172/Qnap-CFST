@@ -22,6 +22,10 @@ func (a *App) candidateBatch(all []Candidate, d Domain, skip string, cfg Config)
 }
 
 func (a *App) selectCandidateBatch(all []Candidate, d Domain, skip string, cfg Config, mixEvidence bool) []Candidate {
+	return a.selectDomainCandidateBatch(all, nil, d, skip, cfg, mixEvidence)
+}
+
+func (a *App) selectDomainCandidateBatch(all, priority []Candidate, d Domain, skip string, cfg Config, mixEvidence bool) []Candidate {
 	options := cfg
 	options.Verify.CandidateLimit = 0
 	ordered := orderedCandidates(all, d, "", skip, options)
@@ -41,8 +45,31 @@ func (a *App) selectCandidateBatch(all []Candidate, d Domain, skip string, cfg C
 		s = CandidateSweep{ConfigKey: key, Failed: map[string]bool{}}
 	}
 	keep := map[string]bool{}
-	remaining := []Candidate{}
+	byIP := make(map[string]Candidate, len(ordered))
 	for _, c := range ordered {
+		byIP[c.IP] = c
+	}
+	preferredIPs := make(map[string]bool, len(priority))
+	preferred := make([]Candidate, 0, len(priority))
+	for _, hint := range priority {
+		if hint.IP == skip || preferredIPs[hint.IP] || !candidateEligible(hint, d, cfg) {
+			continue
+		}
+		preferredIPs[hint.IP] = true
+		if shared, ok := byIP[hint.IP]; ok {
+			hint = shared // Same observation and failure evidence when already in CFST.
+		}
+		if id := candidateEvidenceKey(hint); s.Failed[id] {
+			keep[id] = true
+		} else {
+			preferred = append(preferred, hint)
+		}
+	}
+	remaining := make([]Candidate, 0, len(ordered))
+	for _, c := range ordered {
+		if preferredIPs[c.IP] {
+			continue
+		}
 		id := candidateEvidenceKey(c)
 		if s.Failed[id] {
 			keep[id] = true
@@ -51,11 +78,11 @@ func (a *App) selectCandidateBatch(all []Candidate, d Domain, skip string, cfg C
 		}
 	}
 	s.Failed = keep
-	s.Remaining = len(remaining)
+	s.Remaining = len(preferred) + len(remaining)
 	a.state.CandidateSweeps[d.Host] = s
 	// Repair seeks the first working route. Give the other evidence tier one
 	// slot before spending the entire first batch on similar candidates.
-	if mixEvidence && d.Class == "latency" && len(keep) == 0 && cfg.Verify.CandidateLimit >= 3 && len(remaining) > 3 {
+	if mixEvidence && d.Class == "latency" && len(preferred) == 0 && len(keep) == 0 && cfg.Verify.CandidateLimit >= 3 && len(remaining) > 3 {
 		firstTier := remaining[0].LatencyOnly
 		if remaining[1].LatencyOnly == firstTier && remaining[2].LatencyOnly == firstTier {
 			for i := 3; i < len(remaining); i++ {
@@ -66,6 +93,7 @@ func (a *App) selectCandidateBatch(all []Candidate, d Domain, skip string, cfg C
 			}
 		}
 	}
+	remaining = append(preferred, remaining...)
 	if cfg.Verify.CandidateLimit > 0 && len(remaining) > cfg.Verify.CandidateLimit {
 		remaining = remaining[:cfg.Verify.CandidateLimit]
 	}

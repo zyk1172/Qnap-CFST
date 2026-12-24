@@ -15,15 +15,19 @@ import (
 // Only unfinished work is checkpointed. Completed domains are not re-probed
 // on every continuation, and candidate failures remain in CandidateSweeps.
 type AutomaticDomainWork struct {
-	Key         string `json:"key"`
-	CurrentIP   string `json:"currentIP,omitempty"`
-	SkipIP      string `json:"skipIP,omitempty"`
-	Ranked      bool   `json:"ranked,omitempty"`
-	Candidates  bool   `json:"candidates"`
-	LastDetail  string `json:"lastDetail,omitempty"`
-	LastAttempt string `json:"lastAttempt,omitempty"`
-	RetryKey    string `json:"retryKey,omitempty"`
-	RetryLeft   int    `json:"retryLeft,omitempty"`
+	Key          string   `json:"key"`
+	CurrentIP    string   `json:"currentIP,omitempty"`
+	SkipIP       string   `json:"skipIP,omitempty"`
+	Ranked       bool     `json:"ranked,omitempty"`
+	AfterRefresh bool     `json:"afterRefresh,omitempty"`
+	Candidates   bool     `json:"candidates"`
+	LastDetail   string   `json:"lastDetail,omitempty"`
+	LastAttempt  string   `json:"lastAttempt,omitempty"`
+	RetryKey     string   `json:"retryKey,omitempty"`
+	RetryLeft    int      `json:"retryLeft,omitempty"`
+	DNSCheckedAt string   `json:"dnsCheckedAt,omitempty"`
+	DNSIPs       []string `json:"dnsIPs,omitempty"`
+	DNSFailed    bool     `json:"dnsFailed,omitempty"`
 }
 
 type AutomaticRepairRuntime struct {
@@ -92,6 +96,7 @@ type automaticProbeGate struct {
 	gap             time.Duration
 	tracker         chan struct{}
 	connectFailures map[string]time.Time
+	healthyTrackers map[string]bool
 }
 
 func (g *automaticProbeGate) verify(ctx context.Context, d Domain, ip string, cfg Config, samples map[string]TrackerSample, probe automaticProbeFunc) (bool, string) {
@@ -136,7 +141,13 @@ func (g *automaticProbeGate) verify(ctx context.Context, d Domain, ip string, cf
 			delete(g.connectFailures, ip)
 		}
 	}}
-	return probe(httptrace.WithClientTrace(ctx, trace), d, ip, cfg, samples)
+	ok, detail := probe(httptrace.WithClientTrace(ctx, trace), d, ip, cfg, samples)
+	if ok && d.Mode == "tracker" && cfg.Tracker.RealAnnounce && domainFailureClass(detail) == "application-response" {
+		// Reachability alone is useful telemetry. It cannot qualify a mapping
+		// when the actual announce was rejected or was not confirmed.
+		return false, detail
+	}
+	return ok, detail
 }
 
 type automaticDomainResult struct {
@@ -144,6 +155,19 @@ type automaticDomainResult struct {
 	Work                       AutomaticDomainWork
 	IP, Detail                 string
 	Done, Passed, NeedsRefresh bool
+	Preserved                  bool
+}
+
+func trackerPreservedStatus(r automaticDomainResult) string {
+	return "retained · " + r.IP + " · Transmission announce accepted · direct unconfirmed · " + r.Detail
+}
+
+func trackerPreservedOutcome(health DomainHealth, detail string, now time.Time) DomainHealth {
+	health.LastFailure = now.Format(time.RFC3339Nano)
+	health.FailureClass = domainFailureClass(detail)
+	// Retry at the normal sweep. Do not extend backoff or record a direct pass.
+	health.NextCheck = ""
+	return health
 }
 
 func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map[string]TrackerSample, candidates []Candidate, d Domain, work AutomaticDomainWork, downloader map[string]downloaderTrackerFailure, health DomainHealth, gate *automaticProbeGate, probe automaticProbeFunc) automaticDomainResult {
@@ -180,10 +204,14 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 		r.Detail = "tracker sample missing"
 		return r
 	}
-	if !r.Work.Candidates {
+	failure, reported := downloader[d.Host]
+	rejectedByDownloader := reported && (failure.Hard || downloaderFailureIsNewer(failure, health.LastSuccess))
+	protectTracker := d.Mode == "tracker" && r.IP != "" && gate.healthyTrackers[d.Host] && !rejectedByDownloader
+	// An ordinary repair can receive fresh downloader feedback on a later
+	// slice. Optimize and refresh handoffs must still check candidates first.
+	if !r.Work.Candidates || (protectTracker && !r.Work.Ranked && !r.Work.AfterRefresh) {
 		if r.IP != "" {
-			failure, reported := downloader[d.Host]
-			if reported && (failure.Hard || downloaderFailureIsNewer(failure, health.LastSuccess)) {
+			if rejectedByDownloader {
 				r.Work.LastDetail = "downloader reported tracker connection failure · " + failure.Detail
 				if failure.RejectedIP != "" {
 					r.Work.SkipIP = failure.RejectedIP
@@ -206,10 +234,23 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 				r.Detail = r.Work.LastDetail
 				return r
 			}
+			if protectTracker {
+				r.Done = true
+				r.Preserved = true
+				r.Detail = r.Work.LastDetail
+				return r
+			}
 		}
 		r.Work.Candidates = true
 	}
-	order := a.selectCandidateBatch(candidates, d, r.Work.SkipIP, cfg, !work.Ranked)
+	var priority []Candidate
+	if !r.Work.Ranked {
+		priority = domainCandidateHints(ctx, cfg, d, &r.Work, health, a.lookupDomainIPs, time.Now())
+	}
+	if ctx.Err() != nil {
+		return r
+	}
+	order := a.selectDomainCandidateBatch(candidates, priority, d, r.Work.SkipIP, cfg, !work.Ranked)
 	for _, c := range order {
 		if ctx.Err() != nil {
 			return r
@@ -219,18 +260,18 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 		if ctx.Err() != nil {
 			return r
 		}
-		a.recordCandidateAttempt(d.Host, c, ok)
 		r.Work.LastDetail = detail
+		if !ok && !failureNeedsCandidates(detail) {
+			r.Done = true
+			r.Detail = detail
+			return r
+		}
+		a.recordCandidateAttempt(d.Host, c, ok)
 		if ok {
 			r.IP = c.IP
 			r.Done = true
 			r.Passed = true
 			r.Detail = "verified · " + c.IP + " · " + detail
-			return r
-		}
-		if !failureNeedsCandidates(detail) {
-			r.Done = true
-			r.Detail = detail
 			return r
 		}
 		// Spend the manual retry allowance only on the first transient
@@ -244,7 +285,7 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 		return r
 	}
 	if r.Work.RetryLeft > 0 {
-		for _, c := range candidates {
+		for _, c := range append(append([]Candidate(nil), candidates...), priority...) {
 			if candidateEvidenceKey(c) != r.Work.RetryKey || c.IP == r.Work.SkipIP || !candidateEligible(c, d, cfg) {
 				continue
 			}
@@ -296,13 +337,25 @@ func (a *App) verifyAutomaticDomain(ctx context.Context, cfg Config, samples map
 				r.Detail = "retained after optimize · " + detail
 				return r
 			}
+			if !failureNeedsCandidates(detail) {
+				r.Done = true
+				r.Detail = detail
+				return r
+			}
 		}
 	}
 	r.Done = true
-	r.NeedsRefresh = true
+	// A refresh or complete optimization gets to test alternatives first.
+	// If none passes, keep a healthy downloader mapping without another scan.
+	r.Preserved = protectTracker
+	r.NeedsRefresh = !protectTracker
 	r.Detail = r.Work.LastDetail
 	if r.Detail == "" {
-		r.Detail = "no verified candidate"
+		if r.Work.DNSFailed {
+			r.Detail = "DNS lookup failed · no verified candidate"
+		} else {
+			r.Detail = "no verified candidate"
+		}
 	}
 	return r
 }
@@ -343,12 +396,18 @@ func (a *App) runAutomaticRepairWithPolicy(ctx context.Context, cfg Config, poli
 	hadReady := len(a.state.CandidateRefresh.ReadyTargets) > 0
 	readyAt, _ := time.Parse(time.RFC3339Nano, a.state.CandidateRefresh.FinishedAt)
 	for _, host := range a.state.CandidateRefresh.ReadyTargets {
-		lastSuccess, _ := time.Parse(time.RFC3339Nano, health[host].LastSuccess)
+		h := health[host]
+		lastSuccess, _ := time.Parse(time.RFC3339Nano, h.LastSuccess)
 		if !optimizing && !readyAt.IsZero() && lastSuccess.After(readyAt) {
 			continue
 		}
+		// Newly measured IPs cannot resolve site-wide failures. The normal
+		// sweep will retry them after the domain's backoff expires.
+		if !domainCheckDue(h, started) && !failureClassNeedsCandidates(h.FailureClass) {
+			continue
+		}
 		if d, ok := configuredDomain(cfg, host); ok && d.Enabled && !isFollowDomain(d) && !maintenancePaused(d, health) {
-			work[host] = AutomaticDomainWork{Key: automaticWorkKey(cfg, d, current[host]), CurrentIP: current[host], SkipIP: current[host], Candidates: true}
+			work[host] = AutomaticDomainWork{Key: automaticWorkKey(cfg, d, current[host]), CurrentIP: current[host], SkipIP: current[host], AfterRefresh: true, Candidates: true}
 			if optimizing {
 				w := work[host]
 				w.SkipIP = ""
@@ -447,12 +506,20 @@ func (a *App) runAutomaticRepairWithPolicy(ctx context.Context, cfg Config, poli
 			continue
 		}
 		delete(work, host)
-		if r.Passed {
+		if r.Preserved {
+			statuses[host] = trackerPreservedStatus(r)
+			health[host] = trackerPreservedOutcome(health[host], r.Detail, time.Now())
+		} else if r.Passed {
 			mappings[host] = r.IP
 			statuses[host] = r.Detail
 			health[host] = a.candidateOutcome(health[host], true, "", time.Now(), cfg, host)
 			h := health[host]
 			h.LastSuccess = time.Now().Format(time.RFC3339Nano)
+			if !normalModeSkipsVerification(r.Domain) {
+				h.LastVerifiedIP = r.IP
+			} else {
+				h.LastVerifiedIP = ""
+			}
 			health[host] = h
 			passed++
 		} else {
@@ -559,9 +626,10 @@ func (a *App) verifySlice(probeCtx context.Context, scope Config, policy automat
 	sampleCtx, sampleCancel := context.WithTimeout(probeCtx, sampleBudget)
 	samples := map[string]TrackerSample{}
 	downloader := map[string]downloaderTrackerFailure{}
+	healthyTrackers := map[string]bool{}
 	if len(work) > 0 {
 		samples = a.loadSamples(sampleCtx, scope)
-		downloader = a.evaluateTransmissionTrackerKeepaliveForTargets(sampleCtx, scope, samples, trackerTargetDomains(scope))
+		downloader = a.evaluateTransmissionTrackerKeepaliveWithHealth(sampleCtx, scope, samples, trackerTargetDomains(scope), healthyTrackers)
 	}
 	sampleCancel()
 	stages["samples"] = time.Since(sampleStarted).Milliseconds()
@@ -580,7 +648,7 @@ func (a *App) verifySlice(probeCtx context.Context, scope Config, policy automat
 	if probeCfg.VerifyTimeoutSeconds > requestSeconds {
 		probeCfg.VerifyTimeoutSeconds = requestSeconds
 	}
-	gate := &automaticProbeGate{gap: policy.StartGap, tracker: make(chan struct{}, 1), connectFailures: map[string]time.Time{}}
+	gate := &automaticProbeGate{gap: policy.StartGap, tracker: make(chan struct{}, 1), connectFailures: map[string]time.Time{}, healthyTrackers: healthyTrackers}
 	results := make(chan automaticDomainResult, len(work))
 	tasks := append([]Domain(nil), scope.Domains...)
 	sort.SliceStable(tasks, func(i, j int) bool { return work[tasks[i].Host].LastAttempt < work[tasks[j].Host].LastAttempt })

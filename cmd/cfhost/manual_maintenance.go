@@ -133,7 +133,7 @@ func (a *App) continueManual(ctx context.Context, cfg Config, policy automaticRe
 	if refreshDue {
 		for _, host := range req.RefreshTargets {
 			if d, ok := configuredDomain(cfg, host); ok && d.Enabled && !isFollowDomain(d) {
-				req.Pending[host] = AutomaticDomainWork{Candidates: true, SkipIP: current[host], CurrentIP: current[host], Key: automaticWorkKey(cfg, d, current[host])}
+				req.Pending[host] = AutomaticDomainWork{Candidates: true, AfterRefresh: true, SkipIP: current[host], CurrentIP: current[host], Key: automaticWorkKey(cfg, d, current[host])}
 			}
 		}
 		req.RefreshTargets = nil
@@ -230,10 +230,22 @@ func (a *App) continueManual(ctx context.Context, cfg Config, policy automaticRe
 			continue
 		}
 		delete(req.Pending, host)
+		if r.Preserved {
+			statuses[host] = trackerPreservedStatus(r)
+			health[host] = trackerPreservedOutcome(health[host], r.Detail, time.Now())
+			continue
+		}
 		if r.Passed {
 			mappings[host] = r.IP
 			statuses[host] = r.Detail
 			health[host] = a.candidateOutcome(health[host], true, r.Detail, time.Now(), cfg, host)
+			h := health[host]
+			if normalModeSkipsVerification(r.Domain) {
+				h.LastVerifiedIP = ""
+			} else {
+				h.LastVerifiedIP = r.IP
+			}
+			health[host] = h
 			continue
 		}
 		if r.NeedsRefresh && !req.Refreshed {
