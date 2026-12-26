@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,61 @@ func TestCandidateRefreshDoesNotOccupyResolutionSlotOrLoseConcurrentHandoff(t *t
 	calls, _ := os.ReadFile(filepath.Join(a.dataDir, "calls"))
 	if string(calls) != "call\n" {
 		t.Fatalf("duplicate scans: %q", calls)
+	}
+}
+
+func TestAutomaticRepairRechecksRecoveredCurrentAfterRefresh(t *testing.T) {
+	a, cfg := prepareAutomaticApp(t)
+	const host, current, cached = "retry.example", "104.16.0.1", "104.16.0.3"
+	cfg.Domains = []Domain{{Host: host, Class: "latency", Mode: "http", Enabled: true}}
+	cfg.Repair.FailureThreshold = 1
+	cfg.Verify.CandidateLimit = 1
+	a.config = cfg
+	a.state.Mappings[host] = current
+	a.state.Candidates = []Candidate{{IP: cached, ObservedAt: time.Now().Format(time.RFC3339Nano)}}
+	var tried []string
+	var recovered bool
+	probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+		tried = append(tried, ip)
+		if ip != current {
+			return false, "HTTP 403 · Cloudflare 1034"
+		}
+		if recovered {
+			return true, "HTTP 200"
+		}
+		return false, "HTTP request timed out"
+	}
+	policy := automaticRepairPolicy{Slice: time.Second, Domain: time.Second, Workers: 1}
+	if err := a.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+		t.Fatal(err)
+	}
+	if !a.state.CandidateRefresh.Requested || a.state.DomainHealth[host].FailureClass != "restricted-edge" {
+		t.Fatal("expected refresh to be queued after the alternate returned 1034")
+	}
+	blockingCandidateRefresh(t, a)
+	if err := os.WriteFile(filepath.Join(a.dataDir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !a.startCandidateRefresh(time.Now()) {
+		t.Fatal("background scan did not start")
+	}
+	waitForCondition(t, func() bool { a.mu.RLock(); defer a.mu.RUnlock(); return !a.state.CandidateRefresh.Running })
+	b := &App{config: cfg, dataDir: a.dataDir}
+	b.loadState()
+	if len(b.state.CandidateRefresh.ReadyTargets) != 1 {
+		t.Fatal("refresh handoff was not saved")
+	}
+	recovered = true
+	if err := b.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tried, []string{current, cached, current}) {
+		t.Fatalf("refresh handoff did not verify the recovered mapping first: %v", tried)
+	}
+	h := b.state.DomainHealth[host]
+	if b.state.Mappings[host] != current || h.LastVerifiedIP != current || h.FailureStreak != 0 || h.NextCheck != "" ||
+		len(b.state.AutomaticRepair.Pending) != 0 || b.state.CandidateRefresh.Requested {
+		t.Fatalf("recovered mapping still pending or unhealthy: mapping=%s health=%+v", b.state.Mappings[host], h)
 	}
 }
 

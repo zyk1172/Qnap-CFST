@@ -30,12 +30,13 @@ type App struct {
 }
 
 type DomainHealth struct {
-	FailureStreak int    `json:"failureStreak"`
-	LastSuccess   string `json:"lastSuccess"`
-	LastVerifiedIP string `json:"lastVerifiedIP,omitempty"`
-	LastFailure   string `json:"lastFailure"`
-	NextCheck string `json:"nextCheck,omitempty"`
-	FailureClass string `json:"failureClass,omitempty"`
+	FailureStreak    int    `json:"failureStreak"`
+	LastSuccess      string `json:"lastSuccess"`
+	LastVerifiedIP   string `json:"lastVerifiedIP,omitempty"`
+	LastFailure      string `json:"lastFailure"`
+	NextCheck        string `json:"nextCheck,omitempty"`
+	FailureClass     string `json:"failureClass,omitempty"`
+	RepairRecheckKey string `json:"repairRecheckKey,omitempty"` // Transport failure on the mapping and probe configuration awaiting refreshed candidates.
 }
 
 type HTTPProbeRuntime struct {

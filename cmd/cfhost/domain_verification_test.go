@@ -194,6 +194,7 @@ func TestTrackerMappingProtectedByFreshTransmissionSuccess(t *testing.T) {
 		{name: "stale success", age: 31 * time.Minute},
 		{name: "success predates last mapping change", age: 10 * time.Second, priorMapping: true},
 		{name: "real downloader rejects mapping", age: time.Second, failure: true},
+		{name: "new downloader rejection during recovery continuation", age: time.Second, failure: true, resumed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now()
@@ -207,7 +208,7 @@ func TestTrackerMappingProtectedByFreshTransmissionSuccess(t *testing.T) {
 			if tc.resumed {
 				d := cfg.Domains[0]
 				a.state.AutomaticRepair.Pending = map[string]AutomaticDomainWork{
-					host: {Key: automaticWorkKey(cfg, d, current), CurrentIP: current, SkipIP: current, Candidates: true},
+					host: {Key: automaticWorkKey(cfg, d, current), CurrentIP: current, SkipIP: current, Candidates: true, CurrentTransportFailed: true},
 				}
 			}
 			if tc.priorMapping {
@@ -272,7 +273,11 @@ func TestTrackerCandidateJobsVerifyAlternativesBeforeRetainingMapping(t *testing
 			stamp := now.Format(time.RFC3339Nano)
 			oldSuccess := now.Add(-10 * time.Second).Format(time.RFC3339Nano)
 			a.state.Mappings[host] = current
-			a.state.DomainHealth[host] = DomainHealth{LastSuccess: oldSuccess, LastVerifiedIP: current}
+			health := DomainHealth{LastSuccess: oldSuccess, LastVerifiedIP: current}
+			if tc.optimize {
+				health.RepairRecheckKey = automaticWorkKey(cfg, cfg.Domains[0], current)
+			}
+			a.state.DomainHealth[host] = health
 			a.state.Candidates = []Candidate{
 				{IP: current, DelayMS: 300, ObservedAt: stamp},
 				{IP: next, DelayMS: 35, ObservedAt: stamp},

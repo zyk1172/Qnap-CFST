@@ -6,6 +6,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,6 +116,73 @@ func TestAutomaticCandidateCursorAndCurrentCheckSurviveRestart(t *testing.T) {
 	}
 	if calls[d.Host+"104.16.0.1"] != 1 || calls[d.Host+"104.16.0.2"] != 1 || calls["already.example104.16.0.9"] != 1 {
 		t.Fatalf("completed work repeated: %v", calls)
+	}
+}
+
+func TestAutomaticRepairRechecksCurrentOnContinuation(t *testing.T) {
+	for _, recovered := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recovered=%t", recovered), func(t *testing.T) {
+			a, cfg := prepareAutomaticApp(t)
+			const host, current, first, next = "retry.example", "104.16.0.1", "104.16.0.2", "104.16.0.3"
+			cfg.Domains = []Domain{{Host: host, Class: "latency", Mode: "http", Enabled: true}}
+			cfg.Verify.CandidateLimit = 1
+			a.config = cfg
+			a.state.Mappings[host] = current
+			stamp := time.Now().Format(time.RFC3339Nano)
+			a.state.Candidates = []Candidate{{IP: first, ObservedAt: stamp, DelayMS: 1}, {IP: next, ObservedAt: stamp, DelayMS: 2}}
+			var tried []string
+			var currentRecovered bool
+			probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+				tried = append(tried, ip)
+				switch ip {
+				case current:
+					if currentRecovered {
+						return true, "HTTP 200"
+					}
+					return false, "TCP connection timed out"
+				case next:
+					return true, "HTTP 200"
+				default:
+					return false, "HTTP 403 · Cloudflare 1034"
+				}
+			}
+			policy := automaticRepairPolicy{Slice: time.Second, Domain: time.Second, Workers: 1}
+			run := func() {
+				t.Helper()
+				if err := a.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run()
+			if !slices.Equal(tried, []string{current, first}) || len(a.state.AutomaticRepair.Pending) != 1 {
+				t.Fatalf("expected one failed current check and one failed candidate: %v", tried)
+			}
+			a = &App{config: cfg, dataDir: a.dataDir}
+			a.loadState()
+			currentRecovered = recovered
+			run()
+			if !slices.Equal(tried, []string{current, first, current}) {
+				t.Fatalf("recovery probe must use the continuation's only probe slot: %v", tried)
+			}
+			wantIP := current
+			if !recovered {
+				if len(a.state.AutomaticRepair.Pending) != 1 || a.cachedCandidatesRemaining(host) != 1 {
+					t.Fatal("failed recheck lost the remaining candidate")
+				}
+				a = &App{config: cfg, dataDir: a.dataDir}
+				a.loadState()
+				run()
+				if !slices.Equal(tried, []string{current, first, current, next}) {
+					t.Fatalf("recovery repeated or lost candidate progress after restart: %v", tried)
+				}
+				wantIP = next
+			}
+			h := a.state.DomainHealth[host]
+			if a.state.Mappings[host] != wantIP || h.LastVerifiedIP != wantIP || h.FailureStreak != 0 ||
+				len(a.state.AutomaticRepair.Pending) != 0 || a.cachedCandidatesRemaining(host) != 0 || a.state.CandidateRefresh.Requested {
+				t.Fatalf("repair did not settle after a verified pass: mapping=%s health=%+v", a.state.Mappings[host], h)
+			}
+		})
 	}
 }
 
