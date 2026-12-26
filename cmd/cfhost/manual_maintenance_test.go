@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -154,6 +155,56 @@ func TestManualExhaustionRefreshesOnceAndStops(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(a.dataDir, "calls"))
 	if string(data) != "call\n" || len(a.state.ManualQueue) != 0 || a.state.DomainHealth["offline.example"].FailureStreak != 1 {
 		t.Fatal("scan or failure repeated")
+	}
+}
+
+func TestManualRepairRechecksRecoveredCurrent(t *testing.T) {
+	for _, afterRefresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("afterRefresh=%t", afterRefresh), func(t *testing.T) {
+			a, cfg := newRegressionApp(t)
+			const host, current, first, next = "retry.example", "104.16.0.1", "104.16.0.2", "104.16.0.3"
+			cfg.Domains = []Domain{{Host: host, Class: "latency", Mode: "http", Enabled: true}}
+			cfg.Verify.CandidateLimit = 1
+			a.config = cfg
+			a.state.Mappings[host] = current
+			a.state.ManualQueue = []manualRequest{{Kind: "repair"}}
+			stamp := time.Now().Format(time.RFC3339Nano)
+			a.state.Candidates = []Candidate{{IP: first, ObservedAt: stamp, DelayMS: 1}}
+			if afterRefresh {
+				fakeLimitedCFSTWithIP(t, a, next)
+			} else {
+				a.state.Candidates = append(a.state.Candidates, Candidate{IP: next, ObservedAt: stamp, DelayMS: 2})
+			}
+			var tried []string
+			var recovered bool
+			probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+				tried = append(tried, ip)
+				if ip != current {
+					return false, "HTTP 403 · Cloudflare 1034"
+				}
+				if recovered {
+					return true, "HTTP 200"
+				}
+				return false, "TLS handshake timed out"
+			}
+			policy := automaticRepairPolicy{Slice: time.Second, Domain: time.Second, Workers: 1}
+			if err := a.continueManual(t.Context(), cfg, policy, probe); err != nil {
+				t.Fatal(err)
+			}
+			if len(a.state.ManualQueue) != 1 || (len(a.state.ManualQueue[0].RefreshTargets) > 0) != afterRefresh {
+				t.Fatalf("wrong manual continuation: %+v", a.state.ManualQueue)
+			}
+			b := &App{config: cfg, dataDir: a.dataDir, cfstBin: a.cfstBin}
+			b.loadState()
+			recovered = true
+			if err := b.continueManual(t.Context(), cfg, policy, probe); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(tried, []string{current, first, current}) || len(b.state.ManualQueue) != 0 ||
+				b.state.Mappings[host] != current || b.state.DomainHealth[host].LastVerifiedIP != current {
+				t.Fatalf("manual repair did not confirm the recovered mapping: tried=%v queue=%+v", tried, b.state.ManualQueue)
+			}
+		})
 	}
 }
 

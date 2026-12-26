@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,6 +118,225 @@ func TestAutomaticCandidateCursorAndCurrentCheckSurviveRestart(t *testing.T) {
 	}
 	if calls[d.Host+"104.16.0.1"] != 1 || calls[d.Host+"104.16.0.2"] != 1 || calls["already.example104.16.0.9"] != 1 {
 		t.Fatalf("completed work repeated: %v", calls)
+	}
+}
+
+func TestAutomaticRepairRechecksCurrentOnContinuation(t *testing.T) {
+	for _, recovered := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recovered=%t", recovered), func(t *testing.T) {
+			a, cfg := prepareAutomaticApp(t)
+			const host, current, first, next = "retry.example", "104.16.0.1", "104.16.0.2", "104.16.0.3"
+			cfg.Domains = []Domain{{Host: host, Class: "latency", Mode: "http", Enabled: true}}
+			cfg.Verify.CandidateLimit = 1
+			a.config = cfg
+			a.state.Mappings[host] = current
+			stamp := time.Now().Format(time.RFC3339Nano)
+			a.state.Candidates = []Candidate{{IP: first, ObservedAt: stamp, DelayMS: 1}, {IP: next, ObservedAt: stamp, DelayMS: 2}}
+			var tried []string
+			var currentRecovered bool
+			probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+				tried = append(tried, ip)
+				switch ip {
+				case current:
+					if currentRecovered {
+						return true, "HTTP 200"
+					}
+					return false, "TCP connection timed out"
+				case next:
+					return true, "HTTP 200"
+				default:
+					return false, "HTTP 403 · Cloudflare 1034"
+				}
+			}
+			policy := automaticRepairPolicy{Slice: time.Second, Domain: time.Second, Workers: 1}
+			run := func() {
+				t.Helper()
+				if err := a.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run()
+			if !slices.Equal(tried, []string{current, first}) || len(a.state.AutomaticRepair.Pending) != 1 {
+				t.Fatalf("expected one failed current check and one failed candidate: %v", tried)
+			}
+			a = &App{config: cfg, dataDir: a.dataDir}
+			a.loadState()
+			currentRecovered = recovered
+			run()
+			if !slices.Equal(tried, []string{current, first, current}) {
+				t.Fatalf("recovery probe must use the continuation's only probe slot: %v", tried)
+			}
+			wantIP := current
+			if !recovered {
+				if len(a.state.AutomaticRepair.Pending) != 1 || a.cachedCandidatesRemaining(host) != 1 {
+					t.Fatal("failed recheck lost the remaining candidate")
+				}
+				a = &App{config: cfg, dataDir: a.dataDir}
+				a.loadState()
+				run()
+				if !slices.Equal(tried, []string{current, first, current, next}) {
+					t.Fatalf("recovery repeated or lost candidate progress after restart: %v", tried)
+				}
+				wantIP = next
+			}
+			h := a.state.DomainHealth[host]
+			if a.state.Mappings[host] != wantIP || h.LastVerifiedIP != wantIP || h.FailureStreak != 0 ||
+				len(a.state.AutomaticRepair.Pending) != 0 || a.cachedCandidatesRemaining(host) != 0 || a.state.CandidateRefresh.Requested {
+				t.Fatalf("repair did not settle after a verified pass: mapping=%s health=%+v", a.state.Mappings[host], h)
+			}
+		})
+	}
+}
+
+type repairCheckpointTransport func(*http.Request) (*http.Response, error)
+
+func (f repairCheckpointTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAutomaticRepairRestartDuringCommitFollowup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		refresh   bool
+		recovered bool
+	}{
+		{name: "continuation retained original", recovered: true},
+		{name: "refresh retained original", refresh: true, recovered: true},
+		{name: "unfinished recovery retains candidate cursor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GITHUB_TOKEN", "offline-test-token")
+			a, cfg := prepareAutomaticApp(t)
+			const host, current, triedCandidate, next = "retry.example", "104.16.0.1", "104.16.0.2", "104.16.0.3"
+			d := Domain{Host: host, Class: "latency", Mode: "http", Enabled: true}
+			cfg.Domains = []Domain{d}
+			cfg.Verify.CandidateLimit, cfg.Verify.HTTPRetries = 2, 1
+			if !tc.recovered {
+				cfg.Verify.CandidateLimit = 1
+			}
+			cfg.AutoApply = true
+			cfg.Sync.Enabled, cfg.Sync.Repository, cfg.Sync.Branch = true, "test/repo", "master"
+			if err := os.WriteFile(cfg.HostsPath, []byte("127.0.0.1 localhost\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			a.config = cfg
+			a.state.Mappings[host] = current
+			stamp := time.Now().Format(time.RFC3339Nano)
+			a.state.Candidates = []Candidate{{IP: triedCandidate, ObservedAt: stamp, DelayMS: 1}, {IP: next, ObservedAt: stamp, DelayMS: 2}}
+			order := a.selectDomainCandidateBatch(a.state.Candidates, nil, d, current, cfg, true)
+			a.recordCandidateAttempt(host, order[0], false)
+			key := automaticWorkKey(cfg, d, current)
+			if tc.refresh {
+				a.state.CandidateRefresh = CandidateRefreshRuntime{ReadyTargets: []string{host}, FinishedAt: stamp}
+				a.state.DomainHealth[host] = DomainHealth{RepairRecheckKey: key}
+			} else {
+				a.state.AutomaticRepair = AutomaticRepairRuntime{LastSweep: stamp, Pending: map[string]AutomaticDomainWork{
+					host: {Key: key, CurrentIP: current, SkipIP: current, Candidates: true, CurrentTransportFailed: true},
+				}}
+			}
+			// Capture the durable state at the first follow-up request. The
+			// transport is replaced so the test cannot contact GitHub.
+			var snapshot []byte
+			previousTransport := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = previousTransport })
+			http.DefaultTransport = repairCheckpointTransport(func(_ *http.Request) (*http.Response, error) {
+				if snapshot == nil {
+					var err error
+					snapshot, err = os.ReadFile(filepath.Join(a.dataDir, "state.json"))
+					if err != nil {
+						t.Error(err)
+					}
+				}
+				return nil, errors.New("offline test transport")
+			})
+			var tried []string
+			recovered := tc.recovered
+			probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+				tried = append(tried, ip)
+				if (ip == current && recovered) || ip == next {
+					return true, "HTTP 200"
+				}
+				return false, "TCP connection timed out"
+			}
+			policy := automaticRepairPolicy{Slice: time.Second, Domain: time.Second, Workers: 1}
+			if err := a.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(tried, []string{current}) || len(snapshot) == 0 {
+				t.Fatalf("expected a recovery and a durable snapshot before follow-up: tried=%v", tried)
+			}
+			b := &App{config: cfg, dataDir: t.TempDir()}
+			if err := os.WriteFile(filepath.Join(b.dataDir, "state.json"), snapshot, 0600); err != nil {
+				t.Fatal(err)
+			}
+			b.loadState()
+			if b.state.Mappings[host] != current {
+				t.Fatal("the original mapping was lost")
+			}
+			want := []string{current}
+			if tc.recovered {
+				if h := b.state.DomainHealth[host]; h.LastVerifiedIP != current || len(b.state.CandidateSweeps) != 0 {
+					t.Fatalf("recovery results did not commit together: health=%+v", h)
+				}
+			} else {
+				if w := b.state.AutomaticRepair.Pending[host]; !w.RecheckedCurrent || b.cachedCandidatesRemaining(host) != 1 {
+					t.Fatalf("recovery attempt and remaining candidates did not commit together: work=%+v", w)
+				}
+				want = append(want, next)
+			}
+			// If work is replayed, make the old IP fail to expose cursor loss.
+			recovered = false
+			if job := nextScheduledJob(time.Now(), cfg, b.state); job == "repair" {
+				if err := b.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !slices.Equal(tried, want) || len(b.state.AutomaticRepair.Pending) != 0 {
+				t.Fatalf("restart did not resume at the durable cursor: tried=%v want=%v", tried, want)
+			}
+		})
+	}
+}
+
+func TestTrackerQueueWaitDoesNotConsumeRecoveryCheck(t *testing.T) {
+	a, cfg := prepareAutomaticApp(t)
+	cfg.Tracker.RealAnnounce, cfg.Verify.CandidateLimit = true, 1
+	d := Domain{Host: "queued.example", Class: "latency", Mode: "tracker", Enabled: true}
+	const current, candidate = "104.16.0.1", "104.16.0.2"
+	pool := []Candidate{{IP: candidate, LatencyOnly: true}}
+	samples := map[string]TrackerSample{d.Host: {}}
+	work := AutomaticDomainWork{CurrentIP: current, SkipIP: current, Candidates: true, CurrentTransportFailed: true, AfterRefresh: true}
+	gate := &automaticProbeGate{recheckCurrent: true, tracker: make(chan struct{}, 1)}
+	gate.tracker <- struct{}{}
+	var tried []string
+	probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+		tried = append(tried, ip)
+		return true, "announce accepted"
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	deferred := a.verifyAutomaticDomain(ctx, cfg, samples, pool, d, work, nil, DomainHealth{}, gate, probe)
+	if deferred.Done || deferred.Work.RecheckedCurrent || len(tried) != 0 {
+		t.Fatalf("waiting in the tracker queue spent the recovery check: result=%+v tried=%v", deferred, tried)
+	}
+	<-gate.tracker
+	result := a.verifyAutomaticDomain(t.Context(), cfg, samples, pool, d, deferred.Work, nil, DomainHealth{}, gate, probe)
+	if !result.Passed || !result.Work.RecheckedCurrent || !slices.Equal(tried, []string{current}) {
+		t.Fatalf("recovery probe did not run when the tracker slot opened: result=%+v tried=%v", result, tried)
+	}
+	tried = nil
+	started, stop := context.WithCancel(t.Context())
+	defer stop()
+	cancelDuringProbe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+		tried = append(tried, ip)
+		stop()
+		return false, context.Canceled.Error()
+	}
+	interrupted := a.verifyAutomaticDomain(started, cfg, samples, pool, d, work, nil, DomainHealth{}, gate, cancelDuringProbe)
+	if interrupted.Done || !interrupted.Work.RecheckedCurrent || !slices.Equal(tried, []string{current}) {
+		t.Fatalf("a started recovery probe did not consume its attempt: result=%+v tried=%v", interrupted, tried)
+	}
+	result = a.verifyAutomaticDomain(t.Context(), cfg, samples, pool, d, interrupted.Work, nil, DomainHealth{}, gate, probe)
+	if !result.Passed || !slices.Equal(tried, []string{current, candidate}) {
+		t.Fatalf("a started but interrupted recovery blocked the candidate: result=%+v tried=%v", result, tried)
 	}
 }
 

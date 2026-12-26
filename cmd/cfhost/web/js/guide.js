@@ -55,7 +55,7 @@ const GUIDE_CHAPTERS = [
       <ol>
         <li>在「设置 → Hosts 与 Tracker」启用使用的 Transmission 或 qBittorrent 客户端，填写 CFHost 容器可访问的 RPC 或 WebUI 地址及认证信息。独立的 bridge 容器内，<code>127.0.0.1</code> 指向 CFHost 自身。</li>
         <li>需要验证真实 Tracker 时打开「Tracker 真实 announce」。启用自动样本发现后，程序为受管 Tracker 从已完成任务中选择合适的样本。在域名详情检查样本来源和测试结果，缺样本时检查下载器地址、认证、任务状态和 Tracker 域名是否匹配。</li>
-        <li>真实探测面向 HTTPS Tracker 和 v1 info-hash。域名页会区分「Tracker 已接受汇报」「候选可达，汇报被拒」和「候选可达，汇报未确认」。普通 Repair 遇到可换 IP 的故障时，可依据 Transmission 的近期成功回报保留原映射，显示「直连待确认」。完整优化和候选刷新后会先验证候选。限流、认证失败或业务拒绝会结束本轮探测并进入退避。</li>
+        <li>真实探测面向 HTTPS Tracker 和 v1 info-hash。域名页会区分「Tracker 已接受汇报」「候选可达，汇报被拒」和「候选可达，汇报未确认」。普通 Repair 遇到可换 IP 的故障时，可依据 Transmission 的近期成功回报保留原映射，显示「直连待确认」。完整优化按测速排名验证候选。普通 Repair 的原 IP 遇到传输失败时，续跑及候选刷新交接会各给它一次复验机会，占用当批验证名额。限流、认证失败或业务拒绝会结束本轮探测并进入退避。</li>
       </ol>
     `,
   },
