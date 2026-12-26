@@ -221,6 +221,7 @@ func (a *App) continueManual(ctx context.Context, cfg Config, policy automaticRe
 		return a.checkpointManual(&req)
 	}
 	var unresolved string
+	var verified []string
 	for r := range results {
 		host := r.Domain.Host
 		if !r.Done {
@@ -245,7 +246,7 @@ func (a *App) continueManual(ctx context.Context, cfg Config, policy automaticRe
 		if r.Passed {
 			mappings[host] = r.IP
 			statuses[host] = r.Detail
-			health[host] = a.candidateOutcome(health[host], true, r.Detail, time.Now(), cfg, host)
+			health[host] = domainOutcome(health[host], true, r.Detail, time.Now(), cfg, host)
 			h := health[host]
 			if normalModeSkipsVerification(r.Domain) {
 				h.LastVerifiedIP = ""
@@ -253,6 +254,7 @@ func (a *App) continueManual(ctx context.Context, cfg Config, policy automaticRe
 				h.LastVerifiedIP = r.IP
 			}
 			health[host] = h
+			verified = append(verified, host)
 			continue
 		}
 		if r.NeedsRefresh && !req.Refreshed {
@@ -286,7 +288,7 @@ func (a *App) continueManual(ctx context.Context, cfg Config, policy automaticRe
 	req.NextCheck = time.Now().Add(delay).Format(time.RFC3339Nano)
 	req.Announced = op.announcedIDs()
 	a.setJobProgress("提交映射", fmt.Sprintf("待续 %d 个域名", pending), 3, 4, 0, 0)
-	if err := a.commitResolutionCheckpoint(ctx, cfg, mappings, statuses, health, nextRefresh, optimize && pending == 0, &req); err != nil {
+	if err := a.commitResolutionCheckpoint(ctx, cfg, mappings, statuses, health, nextRefresh, optimize && pending == 0, resolutionCheckpoint{manual: &req, verified: verified}); err != nil {
 		return err
 	}
 	a.reconcileTransmissionTrackerKeepaliveAfterRepair(probeCtx, scope, samples, current, mappings)

@@ -158,6 +158,65 @@ func TestAutomaticRepairRechecksRecoveredCurrentAfterRefresh(t *testing.T) {
 	}
 }
 
+func TestAutomaticRefreshPreservesNewerContinuation(t *testing.T) {
+	a, cfg := prepareAutomaticApp(t)
+	const host, current, first, remaining, fresh = "retry.example", "104.16.0.1", "104.16.0.3", "104.16.0.4", "104.16.0.2"
+	cfg.Domains = []Domain{{Host: host, Class: "latency", Mode: "http", Enabled: true}}
+	cfg.Verify.CandidateLimit = 1
+	a.config = cfg
+	a.state.Mappings[host] = current
+	stamp := time.Now().Format(time.RFC3339Nano)
+	a.state.Candidates = []Candidate{{IP: first, ObservedAt: stamp, DelayMS: 50}, {IP: remaining, ObservedAt: stamp, DelayMS: 100}}
+	a.state.DomainHealth[host] = DomainHealth{FailureClass: "restricted-edge", FailureStreak: 1}
+	blockingCandidateRefresh(t, a)
+	if err := a.requestCandidateRefresh("prior unresolved target", []string{host}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !a.startCandidateRefresh(time.Now()) {
+		t.Fatal("refresh did not start")
+	}
+	waitForCondition(t, func() bool { _, err := os.Stat(filepath.Join(a.dataDir, "calls")); return err == nil })
+	var tried []string
+	recovered := false
+	probe := func(_ context.Context, _ Domain, ip string, _ Config, _ map[string]TrackerSample) (bool, string) {
+		tried = append(tried, ip)
+		switch ip {
+		case current:
+			if recovered {
+				return true, "HTTP 200"
+			}
+			return false, "TCP connection timed out"
+		case fresh:
+			return true, "HTTP 200"
+		default:
+			return false, "HTTP 403 · Cloudflare 1034"
+		}
+	}
+	policy := automaticRepairPolicy{Slice: time.Second, Domain: time.Second, Workers: 1}
+	if err := a.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tried, []string{current, first}) || !a.state.AutomaticRepair.Pending[host].CurrentTransportFailed {
+		t.Fatalf("expected a newer continuation while CFST was running: tried=%v", tried)
+	}
+	if err := os.WriteFile(filepath.Join(a.dataDir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, func() bool { a.mu.RLock(); defer a.mu.RUnlock(); return !a.state.CandidateRefresh.Running })
+	b := &App{config: cfg, dataDir: a.dataDir}
+	b.loadState()
+	if len(b.state.CandidateRefresh.ReadyTargets) != 1 || !b.state.AutomaticRepair.Pending[host].CurrentTransportFailed {
+		t.Fatal("expected both a refresh handoff and the newer continuation after restart")
+	}
+	recovered = true
+	if err := b.runAutomaticRepairWithPolicy(t.Context(), cfg, policy, probe); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tried, []string{current, first, current}) || b.state.Mappings[host] != current || len(b.state.AutomaticRepair.Pending) != 0 {
+		t.Fatalf("refresh discarded the newer current-IP failure: tried=%v mapping=%s", tried, b.state.Mappings[host])
+	}
+}
+
 func TestCandidateRefreshCoalescesAndPersistsBudgetsAcrossRestart(t *testing.T) {
 	a, cfg := prepareAutomaticApp(t)
 	cfg.Domains = []Domain{{Host: "a.example", Class: "latency", Enabled: true}, {Host: "b.example", Class: "latency", Enabled: true}}
