@@ -68,6 +68,7 @@ function fixture() {
   }
   vm.runInContext(`
     updateShellStatus = () => {}
+    updateDashboardStatus = () => {}
     renderPage = () => {}
     createRipple = () => {}
     store.config = { cfst: { threads: 200 }, domains: [] }
@@ -236,37 +237,181 @@ test('paused logs ignore new live log lines', () => {
   assert.equal(pageRefreshSignature('logs'), before)
 })
 
+test('copy logs uses the current search and paused snapshot', async () => {
+  const f = fixture()
+  vm.runInContext(readFileSync(join(__dirname, 'web/js/candidates-ops-logs.js'), 'utf8'), f.context)
+  const copies = []
+  f.context.navigator = { clipboard: { writeText: async text => copies.push(text) } }
+  f.context.toast = () => {}
+  f.store.logPaused = true
+  f.store.logQuery = 'Tracker'
+  f.store.frozenLogs = ['tracker verified', 'CFST candidate']
+  f.store.state.logs = [...f.store.frozenLogs, 'tracker detail from after pause']
+  vm.runInContext('updateLogResults()', f.context)
+  await f.handleClick({ target: { closest: selector => selector === '[data-action]' ? { dataset: { action: 'copy-logs' } } : null } })
+  assert.deepEqual(copies, ['tracker verified'])
+})
+
+test('copy logs excludes matching lines received while the search field blocks a poll render', async () => {
+  const f = fixture()
+  vm.runInContext(readFileSync(join(__dirname, 'web/js/candidates-ops-logs.js'), 'utf8'), f.context)
+  const copies = []
+  f.context.navigator = { clipboard: { writeText: async text => copies.push(text) } }
+  f.context.toast = () => {}
+  f.context.document.activeElement = { tagName: 'INPUT' }
+  f.store.page = 'logs'
+  f.store.logQuery = 'Tracker'
+  f.store.state.logs = ['tracker on screen', 'CFST other line']
+  vm.runInContext('updateLogResults()', f.context)
+  f.context.api = async () => ({ logs: [...f.store.state.logs, 'tracker new line'] })
+  await f.refreshStatus()
+  const copy = { target: { closest: selector => selector === '[data-action]' ? { dataset: { action: 'copy-logs' } } : null } }
+  await f.handleClick(copy)
+  vm.runInContext('updateLogResults()', f.context)
+  await f.handleClick(copy)
+  assert.deepEqual(copies, ['tracker on screen', 'tracker on screen\ntracker new line'])
+})
+
+test('overview and domain filters distinguish queued checks from failures and disabled domains', () => {
+  const f = fixture()
+  vm.runInContext(readFileSync(join(__dirname, 'web/js/dashboard-domains.js'), 'utf8'), f.context)
+  f.store.config.domains = [
+    { host: 'queued.example', enabled: true },
+    { host: 'failed.example', enabled: true },
+    { host: 'disabled.example', enabled: false },
+  ]
+  f.store.state.mappings = { 'queued.example': '104.16.0.1' }
+  f.store.state.domainStatus = { 'queued.example': 'unresolved · verification deferred · continuation pending' }
+  f.store.state.automaticRepair = { pending: { 'queued.example': {} } }
+  f.store.domainFilter = 'failed'
+  assert.equal(vm.runInContext('statusCounts().queued', f.context), 1)
+  assert.equal(vm.runInContext('statusCounts().failed', f.context), 1)
+  const output = vm.runInContext('unresolvedNotice()', f.context)
+  assert.match(output, /等待验证续跑/)
+  assert.doesNotMatch(output, /verification deferred|disabled\.example/)
+  assert.equal(vm.runInContext('filteredDomains().filtered.map(domain => domain.host).join(",")', f.context), 'queued.example,failed.example')
+})
+
+test('configuration and status reads time out during startup and manual refresh', async () => {
+  const f = fixture()
+  const timeouts = []
+  const requests = []
+  f.context.setTimeout = callback => { timeouts.push(callback); return timeouts.length }
+  f.context.clearTimeout = () => {}
+  f.context.api = (path, { signal }) => new Promise((_, reject) => {
+    requests.push(path)
+    signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+  })
+  const load = vm.runInContext('loadAll()', f.context)
+  assert.deepEqual(requests, ['/api/config', '/api/status'])
+  timeouts.forEach(expire => expire())
+  await assert.rejects(load, /请求超时/)
+  assert.equal(f.store.state.logs.length, 0)
+})
+
+test('command selection keeps the accessible option in view', () => {
+  const f = fixture()
+  const inputAttrs = new Map([['aria-expanded', 'true'], ['aria-activedescendant', 'command-option-0']])
+  const input = {
+    getAttribute: key => inputAttrs.get(key),
+    setAttribute: (key, value) => inputAttrs.set(key, value),
+  }
+  const selection = ['true', 'false']
+  let scrolled = false
+  const options = selection.map((_, index) => ({
+    id: `command-option-${index}`,
+    setAttribute: (key, value) => { if (key === 'aria-selected') selection[index] = value },
+    scrollIntoView: ({ block }) => { scrolled = block === 'nearest' },
+  }))
+  f.context.document.querySelector = () => input
+  f.context.document.getElementById = id => options.find(option => option.id === id)
+  f.store.commandItems = [{ label: '概览' }, { label: '域名' }]
+  vm.runInContext('selectCommand(1)', f.context)
+  assert.deepEqual(selection, ['false', 'true'])
+  assert.equal(inputAttrs.get('aria-activedescendant'), 'command-option-1')
+  assert.equal(scrolled, true)
+})
+
 test('concurrent status polls share one request and recover after a failure', async () => {
   const f = fixture()
   const pending = deferred()
   let requests = 0
   f.context.api = () => { requests++; return pending.promise }
-  f.context.updateConnectionError = () => {}
   const polls = [f.refreshStatus(), f.refreshStatus(), f.refreshStatus()]
   assert.equal(requests, 1)
   pending.reject(new Error('connection lost'))
   await Promise.all(polls)
+  assert.equal(f.store.connectionError, 'connection lost')
   assert.equal(f.store.statusRequest, null)
   f.context.api = () => { requests++; return Promise.resolve({ logs: ['reconnected'] }) }
   await f.refreshStatus()
   assert.equal(requests, 2)
   assert.equal(f.store.state.logs[0], 'reconnected')
+  assert.equal(f.store.connectionError, '')
 })
 
 test('status poll timeout aborts and allows reconnection', async () => {
   const f = fixture()
-  let timeout, error
+  let timeout
   f.context.setTimeout = callback => { timeout = callback; return 1 }
   f.context.clearTimeout = () => {}
-  f.context.updateConnectionError = value => { error = value }
   f.context.api = (_, { signal }) => new Promise((_, reject) => {
     signal.addEventListener('abort', () => reject(new Error('timed out')))
   })
   const poll = f.refreshStatus()
   timeout()
   await poll
-  assert.equal(error.message, 'timed out')
+  assert.equal(f.store.connectionError, 'timed out')
   assert.equal(f.store.statusRequest, null)
+})
+
+for (const olderResult of ['success', 'failure']) {
+  test(`manual refresh supersedes a late poll ${olderResult} and shares its read with the next poll`, async () => {
+    const f = fixture()
+    const slow = deferred()
+    const fresh = deferred()
+    const statuses = [slow, fresh]
+    f.context.api = async path => path === '/api/config' ? { domains: [] } : statuses.shift().promise
+    const oldPoll = f.refreshStatus()
+    const reload = vm.runInContext('loadAll()', f.context)
+    const nextPoll = f.refreshStatus()
+    assert.equal(statuses.length, 0)
+    fresh.resolve({ mappings: { 'domain.example': '172.67.10.55' } })
+    await Promise.all([reload, nextPoll])
+    const checkedAt = f.store.statusCheckedAt
+    if (olderResult === 'success') slow.resolve({ mappings: { 'domain.example': '172.67.10.1' } })
+    else slow.reject(new Error('old poll unavailable'))
+    await oldPoll
+    assert.equal(f.store.state.mappings['domain.example'], '172.67.10.55')
+    assert.equal(f.store.statusCheckedAt, checkedAt)
+    assert.equal(f.store.connectionError, '')
+  })
+}
+
+test('configuration refresh failure leaves a successful status read connected', async () => {
+  const f = fixture()
+  f.store.connectionError = 'previous outage'
+  f.context.api = async path => {
+    if (path === '/api/config') throw new Error('config read failed')
+    return { logs: ['service connected'] }
+  }
+  f.context.toast = () => {}
+  const refresh = { dataset: { action: 'refresh' }, getAttribute: () => null, setAttribute() {}, removeAttribute() {} }
+  await f.handleClick({ target: { closest: selector => selector === '[data-action]' ? refresh : null } })
+  assert.equal(f.store.connectionError, '')
+  assert.equal(f.store.state.logs[0], 'service connected')
+})
+
+test('overview polls update the status regions without calling the route renderer', async () => {
+  const f = fixture()
+  f.store.renderSignature = f.pageRefreshSignature()
+  f.context.api = async () => ({ ...f.store.state, automaticRepair: { pending: { 'domain.example': {} } } })
+  f.context.renderPage = () => assert.fail('poll replaced the overview')
+  let updates = 0
+  f.context.updateDashboardStatus = () => { updates++ }
+  await f.refreshStatus()
+  await f.refreshStatus()
+  assert.equal(updates, 1)
 })
 
 test('failed settings saves preserve the saved configuration and draft', async () => {
@@ -463,16 +608,27 @@ test('one cooling source is not displayed as a global download freeze', () => {
   assert.equal(vm.runInContext('cfstCooldownMeta().label', f.context), '部分源冷却')
 })
 
-test('Tracker UI distinguishes accepted, rejected and unconfirmed announce results', () => {
+test('Tracker UI marks a multi-IP report as a healthy connection', () => {
   const f = fixture()
   f.store.config.tracker = { realAnnounce: true }
-  for (const [announce, passed, label] of [
-    ['accepted', true, 'Tracker 已接受汇报'],
-    ['rejected', false, '候选可达，汇报被拒'],
-    ['unconfirmed', false, '候选可达，汇报未确认'],
+  for (const [announce, passed, label, variant] of [
+    ['accepted', true, 'Tracker 已接受汇报', 'success'],
+    ['multi-ip', false, 'Tracker 连接正常', 'success'],
+    ['rejected', false, '候选可达，汇报被拒', 'warning'],
+    ['unconfirmed', false, '候选可达，汇报未确认', 'warning'],
   ]) {
     f.store.state.trackerSamples = { 'site.example': { available: true, tested: true, reachable: true, passed, announce } }
     const result = vm.runInContext("trackerSampleMeta({ host: 'site.example', mode: 'tracker', class: 'latency' })", f.context)
     assert.equal(result.label, label)
+    assert.equal(result.variant, variant)
   }
+  vm.runInContext(readFileSync(join(__dirname, 'web/js/dashboard-domains.js'), 'utf8'), f.context)
+  f.store.trackerRuntime = { 'site.example': { data: {
+    trackerStatus: 'ConnectedMultiIP', matchedTorrents: 1, connectedTorrents: 1, connectedPercent: 100,
+    lastAnnounceResult: 'PTT:多IP汇报同一资源',
+  } } }
+  const runtime = vm.runInContext("trackerRuntimePanel({ host: 'site.example', mode: 'tracker' })", f.context)
+  assert.match(runtime, /chip success[^>]*><span class="dot"><\/span>连接正常/)
+  assert.match(runtime, /连接 1 · 失败 0/)
+  assert.match(runtime, /PTT:多IP汇报同一资源/)
 })

@@ -7,6 +7,10 @@ async function handleClick(event) {
 
   const nav = event.target.closest('[data-nav]')
   if (nav) {
+    if (nav.hasAttribute('data-domain-review')) {
+      store.domainFilter = 'failed'
+      store.domainQuery = ''
+    }
     navigate(nav.dataset.nav)
     return
   }
@@ -37,6 +41,7 @@ async function handleClick(event) {
   if (action === 'open-sidebar') openSidebar()
   else if (action === 'close-sidebar') closeSidebar()
   else if (action === 'open-command') openCommand()
+  else if (action === 'close-command') closeCommand()
   else if (action === 'open-appearance') openAppearance()
   else if (action === 'refresh') {
     if (actionButton.getAttribute('aria-busy') === 'true') return
@@ -52,6 +57,7 @@ async function handleClick(event) {
       updateShellStatus()
       toast('已刷新', '配置和运行状态已重新读取。', 'success')
     } catch (error) {
+      updateShellStatus()
       toast('刷新失败', error.message, 'error')
     } finally {
       actionButton.removeAttribute('aria-busy')
@@ -66,8 +72,10 @@ async function handleClick(event) {
     await discoverTrackerSamplesNow()
   } else if (action === 'copy-logs') {
     try {
-      await navigator.clipboard.writeText((store.state.logs || []).join('\n'))
-      toast('日志已复制', `${(store.state.logs || []).length} 行`, 'success')
+      const logs = store.renderedLogs
+      if (!logs.length) return
+      await navigator.clipboard.writeText(logs.join('\n'))
+      toast('日志已复制', `${logs.length} 行`, 'success')
     } catch (error) {
       toast('复制失败', error.message, 'error')
     }
@@ -96,8 +104,7 @@ async function handleClick(event) {
       store.expandedDomainHost = opening ? domain.host : ''
       const runtime = opening && domain.mode === 'tracker' && domain.class !== 'follow' ? loadTrackerRuntime(domain) : null
       if (!runtime) updateDomainResults()
-      const button = $(`[data-domain-expand="${index}"]`)
-      animateDomainToggle(button, opening)
+      if (opening) animateDomainDetail($(`#domain-detail-${index} .domain-detail-panel`))
       if (runtime) await runtime
     }
     return
@@ -252,8 +259,9 @@ document.addEventListener('keydown', event => {
     return
   }
 
-  if (event.key === 'Tab' && (modalOpen || commandOpen)) {
-    const overlay = $(modalOpen ? '#modal-overlay' : '#command-overlay')
+  const sidebarOpen = document.documentElement.classList.contains('sidebar-open')
+  if (event.key === 'Tab' && (modalOpen || commandOpen || sidebarOpen)) {
+    const overlay = $(modalOpen ? '#modal-overlay' : commandOpen ? '#command-overlay' : '#sidebar')
     const targets = overlay.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')
     const first = targets[0]
     const last = targets[targets.length - 1]
@@ -266,19 +274,17 @@ document.addEventListener('keydown', event => {
     return
   }
 
-  if (!commandOpen) return
+  if (!commandOpen || event.target.id !== 'command-input' || event.isComposing) return
 
   if (event.key === 'ArrowDown') {
     event.preventDefault()
-    store.commandIndex = Math.min(store.commandIndex + 1, Math.max((store.commandItems.length || 1) - 1, 0))
-    renderCommands($('#command-input').value)
+    selectCommand(store.commandIndex + 1)
   } else if (event.key === 'ArrowUp') {
     event.preventDefault()
-    store.commandIndex = Math.max(store.commandIndex - 1, 0)
-    renderCommands($('#command-input').value)
+    selectCommand(store.commandIndex - 1)
   } else if (event.key === 'Enter') {
     event.preventDefault()
-    executeCommand(Number(document.activeElement?.dataset.commandIndex ?? store.commandIndex))
+    executeCommand(store.commandIndex)
   }
 })
 
@@ -291,6 +297,10 @@ $('#modal-overlay').addEventListener('click', event => {
 })
 
 window.addEventListener('hashchange', routeChanged)
+mobileSidebar.addEventListener('change', event => {
+  if (!event.matches) closeSidebar()
+  $('#sidebar').inert = event.matches
+})
 
 window.addEventListener('scroll', () => {
   document.documentElement.classList.toggle('window-scrolled', scrollY > 12)
@@ -310,6 +320,7 @@ window.addEventListener('beforeunload', event => {
 async function boot() {
   localStorage.removeItem('cfhost-sidebar-collapsed')
   document.documentElement.classList.remove('sidebar-collapsed')
+  $('#sidebar').inert = mobileSidebar.matches
 
   renderNavigation()
   renderAppearance()
@@ -329,7 +340,7 @@ async function boot() {
     $('#boot-screen').innerHTML = `
       <div class="boot-logo"><span></span><span></span></div>
       <div class="boot-wordmark">CFHOST</div>
-      <div class="boot-error">${esc(error.message)}</div>
+      <div class="boot-error" role="status">${esc(error.message)}</div>
       <button id="boot-retry" class="btn">重新连接</button>
     `
     $('#boot-retry').addEventListener('click', () => location.reload())

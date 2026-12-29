@@ -47,9 +47,7 @@ function candidateLeaderHTML(candidate) {
 
 function updateCandidateOrder() {
   const list = sortedCandidates()
-  const quality = $('#candidate-quality')
-  quality.innerHTML = candidateQualityHTML(list)
-  quality.classList.add('is-sorting')
+  $('#candidate-quality').innerHTML = candidateQualityHTML(list)
   $('#candidate-rows').innerHTML = candidateRowsHTML(list)
   $('#candidate-leader').innerHTML = candidateLeaderHTML(list[0])
 }
@@ -99,7 +97,8 @@ function renderCandidates() {
         ${segmentedControl('候选排序', 'candidate-sort', store.candidateSort, [['latency', '延迟'], ['speed', '速度'], ['loss', '丢包']])}
       </div>
       <div class="card-body">
-        <div class="table-wrap">
+        ${list.length ? '<p class="table-scroll-hint">左右滑动查看其余列</p>' : ''}
+        <div class="table-wrap" role="region" aria-label="全部候选 IP" tabindex="0">
           <table class="data-table"><thead><tr><th>#</th><th>IP</th><th>丢包率</th><th>延迟</th><th>下载速度</th><th>地区</th><th>测速源</th><th>采样时间</th></tr></thead>
           <tbody id="candidate-rows">${candidateRowsHTML(list)}</tbody></table>
         </div>
@@ -147,6 +146,10 @@ function renderOperations() {
       <section class="card">
         <div class="card-head"><div><h2 class="card-title">调度器</h2><div class="card-subtitle">自动任务计划</div></div></div>
         <div class="card-body metric-stack">
+          <div id="operation-current-job" class="health-row" hidden>
+            <span class="health-icon info">${icon('activity')}</span>
+            <div class="health-copy"><strong>当前任务进度</strong><small id="operation-progress"></small></div>
+          </div>
           ${hostsMaintenanceBlocked() ? infoLine('自动维护已暂停', `Hosts 异常 · 下次本地检查 ${fmtTime(store.state.hostsMaintenance?.nextCheck)}`, 'warning') : ''}
           ${infoLine('Smart Repair', store.config.autoRepair ? `启用 · ${store.config.repairIntervalMinutes} 分钟` : '关闭', store.config.autoRepair ? 'success' : '')}
           ${infoLine('周期 Full Optimize', store.config.optimize.scheduledFull ? `启用 · ${store.config.optimize.intervalMinutes} 分钟` : '关闭 · 自动维护仅 Repair', store.config.optimize.scheduledFull ? 'warning' : 'success')}
@@ -172,7 +175,8 @@ function renderOperations() {
     <section class="card section">
       <div class="card-head"><div><h2 class="card-title">运行历史</h2><div class="card-subtitle">最多保留 200 次记录</div></div><span class="chip info">${history.length} 条</span></div>
       <div class="card-body">
-        <div class="table-wrap">
+        ${history.length ? '<p class="table-scroll-hint">左右滑动查看其余列</p>' : ''}
+        <div class="table-wrap" role="region" aria-label="运行历史" tabindex="0">
           <table class="data-table"><thead><tr><th>任务</th><th>开始</th><th>耗时</th><th>结果</th><th>完整 CFST</th><th>映射变化</th><th>候选</th><th>未解析</th><th>错误</th></tr></thead>
           <tbody>${history.length ? history.map(historyRow).join('') : '<tr><td colspan="9" class="table-empty">暂无运行记录</td></tr>'}</tbody></table>
         </div>
@@ -221,17 +225,21 @@ function updateLogResults() {
   const content = $('#log-content')
   if (content) {
     content.innerHTML = logLinesHTML(filtered)
+    store.renderedLogs = filtered
     if (!store.logPaused) content.scrollTop = content.scrollHeight
   }
   const count = $('#log-count')
   if (count) count.textContent = `${filtered.length} / ${logs.length}`
+  const copy = $('[data-action="copy-logs"]')
+  if (copy) copy.disabled = !filtered.length
 }
 
 function renderLogs() {
   const { logs, filtered } = filteredLogs()
+  store.renderedLogs = filtered
   return `
     ${pageHeader('日志', '实时查看 CFST、Repair、Tracker、Hosts 与同步运行日志。',
-      `<button class="btn secondary" data-action="copy-logs">${icon('copy')}复制</button>
+      `<button class="btn secondary" data-action="copy-logs" ${filtered.length ? '' : 'disabled'}>${icon('copy')}复制当前日志</button>
        <button class="btn ${store.logPaused ? '' : 'secondary'}" data-action="toggle-log-pause"><span class="log-pause-icon">${icon(store.logPaused ? 'play' : 'pause')}</span><span class="log-pause-copy">${store.logPaused ? '继续' : '暂停'}</span></button>`)}
     <div class="toolbar">
       <div class="search-field">${icon('search')}<input id="log-search" type="search" value="${esc(store.logQuery)}" aria-label="筛选日志内容" placeholder="筛选日志内容"></div>

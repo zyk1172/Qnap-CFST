@@ -113,20 +113,13 @@
 .switch input:checked:active + span::after { transform: translateX(18px) scaleX(1.16); }
 .switch input:active:not(:checked) + span::after { transform: translateX(2px) scaleX(1.16); }
 
-.domain-expand-button.is-toggling .domain-expand-chevron { animation: chevron-turn 270ms var(--ease-spring); }
-.domain-expand-button[aria-expanded="true"] { --chevron-start: -90deg; }
-@keyframes chevron-turn { from { rotate: var(--chevron-start, 90deg); } to { rotate: 0deg; } }
-.domain-detail-panel.is-revealing { animation: detail-arrive 340ms var(--ease-spring); transform-origin: top; }
+.domain-detail-panel.is-revealing { animation: detail-arrive 180ms var(--ease-standard); transform-origin: top; }
 @keyframes detail-arrive {
-  from { opacity: 0; translate: 0 -12px; scale: 1 .96; }
-  to { opacity: 1; translate: 0 0; scale: 1; }
+  from { opacity: 0; translate: 0 -6px; }
+  to { opacity: 1; translate: 0 0; }
 }
 
 .metric-bars { display: grid; gap: 5px; }
-.metric-bar i { transform-origin: left; }
-.is-entering .metric-bar i, .is-sorting .metric-bar i { animation: metric-grow 550ms var(--ease-spring) backwards; }
-.is-entering .metric-bar.speed i, .is-sorting .metric-bar.speed i { animation-delay: 55ms; }
-@keyframes metric-grow { from { scale: .03 1; } to { scale: 1 1; } }
 
 .toast.success.is-visible .toast-icon { animation: toast-confirm 450ms var(--ease-spring); }
 @keyframes toast-confirm {

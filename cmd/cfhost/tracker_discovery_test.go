@@ -323,6 +323,39 @@ func TestTransmissionBusinessTrackerErrorCountsAsConnected(t *testing.T) {
 	}
 }
 
+func TestTransmissionMultiIPReportCountsAsVerifiedConnectivity(t *testing.T) {
+	const host, currentIP = "tracker.example", "104.16.0.1"
+	now := time.Now()
+	stat := transmissionTrackerStat{
+		Announce:           "https://" + host + "/announce",
+		HasAnnounced:       true,
+		LastAnnounceResult: "PTT:多 IP 汇报同一资源",
+		LastAnnounceTime:   now.Add(-time.Minute).Unix(),
+	}
+	rows := []transmissionTrackerStatsRow{{ID: 11, Status: 6, TrackerStats: []transmissionTrackerStat{stat}}}
+	health := transmissionDomainHealthForTarget(rows, host)
+	runtime := aggregateTransmissionTrackerRuntime(rows, host, 1, 1, false)
+	if runtime.TrackerStatus != "ConnectedMultiIP" || runtime.ConnectedTorrents != 1 || runtime.ConnectionFailures != 0 || runtime.BusinessErrorTorrents != 0 || len(runtime.Issues) != 0 || runtime.LastAnnounceSucceeded {
+		t.Fatalf("unexpected Tracker runtime for multi-IP report: %+v", runtime)
+	}
+	mapping := TrackerKeepaliveRuntime{MappingIP: currentIP, MappingChangedAt: now.Add(-2 * time.Minute).Format(time.RFC3339Nano)}
+	if !trackerDomainHealthAcceptable(health) || !transmissionSupportsRetainingMapping(health, mapping, currentIP, now) {
+		t.Fatalf("fresh multi-IP report must support retaining the mapping: %+v", health)
+	}
+	mapping.MappingChangedAt = now.Format(time.RFC3339Nano)
+	if transmissionSupportsRetainingMapping(health, mapping, currentIP, now) {
+		t.Fatal("an announce before the mapping change cannot verify the current route")
+	}
+	stat.LastAnnounceTimedOut = true
+	if label := transmissionTrackerStatusLabel(stat); label != "Timeout" {
+		t.Fatalf("old multi-IP result masked timeout: %s", label)
+	}
+	stat.LastAnnounceResult = "Tracker HTTP 403 · " + stat.LastAnnounceResult
+	if label := transmissionTrackerStatusLabel(stat); label != "Disconnected" {
+		t.Fatalf("multi-IP text masked HTTP 403: %s", label)
+	}
+}
+
 
 func TestTransmissionTimedOutTrackerIsConnectionFailure(t *testing.T) {
 	body := []byte(`{

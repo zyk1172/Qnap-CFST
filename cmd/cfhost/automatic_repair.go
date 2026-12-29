@@ -150,8 +150,8 @@ func (g *automaticProbeGate) verify(ctx context.Context, d Domain, ip string, cf
 	}
 	ok, detail := probe(httptrace.WithClientTrace(ctx, trace), d, ip, cfg, samples)
 	if ok && d.Mode == "tracker" && cfg.Tracker.RealAnnounce && domainFailureClass(detail) == "application-response" {
-		// Reachability alone is useful telemetry. It cannot qualify a mapping
-		// when the actual announce was rejected or was not confirmed.
+		// Generic announce rejections and unconfirmed replies do not qualify a
+		// mapping. A known multi-IP report is classified as verified connectivity.
 		return false, detail, true
 	}
 	return ok, detail, true
@@ -182,7 +182,7 @@ func repairTransportFailure(detail string) bool {
 }
 
 func trackerPreservedStatus(r automaticDomainResult) string {
-	return "retained · " + r.IP + " · Transmission announce accepted · direct unconfirmed · " + r.Detail
+	return "retained · " + r.IP + " · Transmission connection verified · direct unconfirmed · " + r.Detail
 }
 
 func trackerPreservedOutcome(health DomainHealth, detail string, now time.Time) DomainHealth {

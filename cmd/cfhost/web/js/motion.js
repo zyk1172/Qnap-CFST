@@ -28,8 +28,7 @@ function createRipple(event) {
   }, 540)
 }
 
-function animateDomainToggle(button, opening) {
-  if (!button || reducedMotion.matches) return
-  button.classList.add('is-toggling')
-  if (opening) button.closest('tr')?.nextElementSibling?.querySelector('.domain-detail-panel')?.classList.add('is-revealing')
+function animateDomainDetail(panel) {
+  if (!panel || reducedMotion.matches) return
+  panel.classList.add('is-revealing')
 }

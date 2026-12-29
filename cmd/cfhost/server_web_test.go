@@ -124,10 +124,10 @@ func TestDashboardPollingDoesNotRestartCounterAnimation(t *testing.T) {
 	coreJS := string(core)
 	eventsJS := string(events)
 
-	if !strings.Contains(coreJS, "renderPage(false, false)") {
-		t.Fatal("status polling must render without dashboard counter animation")
+	if !strings.Contains(coreJS, "updateDashboardStatus()") || !strings.Contains(coreJS, "renderPage(false, false)") {
+		t.Fatal("status polling must patch the overview and render other pages without counter animation")
 	}
-	if !strings.Contains(coreJS, "nextSignature !== store.renderSignature") {
+	if !strings.Contains(coreJS, "nextSignature === store.renderSignature") {
 		t.Fatal("status polling must skip unchanged page rerenders")
 	}
 	if !strings.Contains(coreJS, "store.renderSignature = pageRefreshSignature()") {
@@ -258,7 +258,7 @@ func TestSearchInputsPatchResultsInsteadOfRerendering(t *testing.T) {
 	// The partial updaters and the full renderers must share their markup
 	// builders, otherwise the two paths silently drift apart.
 	for file, builders := range map[string][]string{
-		"web/js/dashboard-domains.js":   {"function domainRowsHTML(", "${domainRowsHTML(domains, filtered)}", "rows.innerHTML = domainRowsHTML(domains, filtered)"},
+		"web/js/dashboard-domains.js":   {"function domainRowsHTML(", "${domainRowsHTML(domains, filtered)}", "template.innerHTML = domainRowsHTML(domains, filtered)"},
 		"web/js/candidates-ops-logs.js": {"function logLinesHTML(", "${logLinesHTML(filtered)}", "content.innerHTML = logLinesHTML(filtered)"},
 	} {
 		content, err := webAssets.ReadFile(file)
@@ -569,33 +569,32 @@ func TestSidebarShowsLiveJobProgress(t *testing.T) {
 	cssText := string(css)
 
 	for _, want := range []string{
-		"id=\"sidebar-subtitle-text\"",
-		"id=\"sidebar-subtitle-copy\"",
+		"id=\"sidebar-subtitle\"",
 		"id=\"sidebar-progress-track\"",
 		"id=\"sidebar-progress-fill\"",
+		"role=\"progressbar\"",
 	} {
 		if !strings.Contains(indexHTML, want) {
 			t.Fatalf("sidebar progress markup missing %q", want)
 		}
 	}
 	for _, want := range []string{
-		"function liveProgressText()",
+		"function liveProgressText(",
 		"function updateSidebarProgress(",
 		"progress.step",
 		"progress.steps",
 		"progress.percent",
 		"progress.detail",
+		"aria-valuenow",
 	} {
 		if !strings.Contains(coreJS, want) {
 			t.Fatalf("sidebar progress logic missing %q", want)
 		}
 	}
-	if strings.Contains(coreJS, "$('#sidebar-subtitle').textContent") {
-		t.Fatal("sidebar subtitle must preserve its marquee child structure")
+	if strings.Contains(cssText, "@keyframes sidebar-runtime-scroll") {
+		t.Fatal("sidebar task progress must remain readable without a marquee")
 	}
 	for _, want := range []string{
-		".sidebar-subtitle.is-progress .sidebar-subtitle-track",
-		"@keyframes sidebar-runtime-scroll",
 		".sidebar-progress-track.is-active",
 	} {
 		if !strings.Contains(cssText, want) {

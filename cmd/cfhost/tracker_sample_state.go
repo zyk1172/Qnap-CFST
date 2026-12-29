@@ -152,6 +152,8 @@ func (a *App) recordTrackerVerdict(cfg Config, d Domain, v trackerProbeVerdict) 
 	switch {
 	case v.Accepted:
 		st.Announce = "accepted"
+	case v.Reachable && strings.HasPrefix(v.Detail, trackerMultiIPDetail):
+		st.Announce = trackerMultiIPAnnounce
 	case v.Reason != "":
 		st.Announce = "rejected"
 	case v.Reachable:
