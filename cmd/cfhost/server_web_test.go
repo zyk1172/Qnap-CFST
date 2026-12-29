@@ -124,10 +124,10 @@ func TestDashboardPollingDoesNotRestartCounterAnimation(t *testing.T) {
 	coreJS := string(core)
 	eventsJS := string(events)
 
-	if !strings.Contains(coreJS, "renderPage(false, false)") {
-		t.Fatal("status polling must render without dashboard counter animation")
+	if !strings.Contains(coreJS, "updateDashboardStatus()") || !strings.Contains(coreJS, "renderPage(false, false)") {
+		t.Fatal("status polling must patch the overview and render other pages without counter animation")
 	}
-	if !strings.Contains(coreJS, "nextSignature !== store.renderSignature") {
+	if !strings.Contains(coreJS, "nextSignature === store.renderSignature") {
 		t.Fatal("status polling must skip unchanged page rerenders")
 	}
 	if !strings.Contains(coreJS, "store.renderSignature = pageRefreshSignature()") {

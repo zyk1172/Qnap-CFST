@@ -5,19 +5,19 @@ function unresolvedDomainsNow() {
 }
 
 function unresolvedNotice() {
-  if (hostsMaintenanceBlocked()) return ''
-  const pending = unresolvedDomainsNow()
-  if (!pending.length) return ''
+  const pending = hostsMaintenanceBlocked() ? [] : unresolvedDomainsNow()
   const counts = statusCounts()
   const attention = counts.failed + counts.paused
   const order = { failed: 0, paused: 1, unverified: 2, queued: 3 }
   const shown = pending.sort((a, b) => order[a.kind] - order[b.kind]).slice(0, 4)
   return `
-    <div class="alert ${attention ? 'warning' : 'info'}">
-      ${icon(attention ? 'warning' : 'clock')}
+    <div id="dashboard-domain-notice" class="alert ${attention ? 'warning' : 'info'}" ${pending.length ? '' : 'hidden'}>
+      <div id="dashboard-notice-icon" data-dashboard-live>${icon(attention ? 'warning' : 'clock')}</div>
       <div>
-        <strong>${domainStatusSummary(counts)}</strong>
-        ${shown.map(item => `<span class="alert-line">${esc(item.label)} · <code>${esc(item.host)}</code></span>`).join('')}
+        <div id="dashboard-notice-copy" data-dashboard-live>
+          <strong>${domainStatusSummary(counts)}</strong>
+          ${shown.map(item => `<span class="alert-line">${esc(item.label)} · <code>${esc(item.host)}</code></span>`).join('')}
+        </div>
         <button class="btn secondary small alert-action" data-nav="domains" data-domain-review>查看相关域名 ${icon('chevron')}</button>
       </div>
     </div>
@@ -37,13 +37,17 @@ function renderDashboard() {
 
   return `
     ${pageHeader('概览', '查看 Cloudflare 优选、域名健康、自动修复与同步状态。', actions)}
-    ${store.state.lastError ? `
-      <div class="alert ${waitingUntil ? 'warning' : ''}">${icon(waitingUntil ? 'clock' : 'warning')}<div><strong>${waitingUntil ? '等待自动测速间隔' : '最近任务失败'}</strong><span>${waitingUntil ? `自动任务最早 ${esc(fmtTime(waitingUntil))}；手动操作可跳过预算立即执行。` : esc(store.state.lastError)}</span></div></div>
-    ` : ''}
-    ${hostsMaintenanceBlocked() ? `<div class="alert warning">${icon('warning')}<div><strong>Hosts 异常，自动维护已暂停</strong><span>保留当前文件和映射，暂停站点探测与自动测速。恢复文件绑定后将自动恢复；也可手动 Repair 立即复查。</span><span>${esc(store.state.hostsMaintenance?.error || '文件绑定与 NAS 当前 Hosts 不一致')}</span>${store.state.hostsMaintenance?.nextCheck ? `<span>下次本地检查：${esc(fmtTime(store.state.hostsMaintenance.nextCheck))}</span>` : ''}</div></div>` : store.state.hostsBinding === 'unverified' ? `<div class="alert warning">${icon('warning')}<div><strong>宿主机 Hosts 绑定未验证</strong><span>请配置宿主机目录只读挂载及验证路径。</span></div></div>` : ''}
+    <div id="dashboard-job-notices" data-dashboard-live>
+      ${store.state.lastError ? `
+        <div class="alert ${waitingUntil ? 'warning' : ''}">${icon(waitingUntil ? 'clock' : 'warning')}<div><strong>${waitingUntil ? '等待自动测速间隔' : '最近任务失败'}</strong><span>${waitingUntil ? `自动任务最早 ${esc(fmtTime(waitingUntil))}；手动操作可跳过预算立即执行。` : esc(store.state.lastError)}</span></div></div>
+      ` : ''}
+      ${hostsMaintenanceBlocked() ? `<div class="alert warning">${icon('warning')}<div><strong>Hosts 异常，自动维护已暂停</strong><span>保留当前文件和映射，暂停站点探测与自动测速。恢复文件绑定后将自动恢复；也可手动 Repair 立即复查。</span><span>${esc(store.state.hostsMaintenance?.error || '文件绑定与 NAS 当前 Hosts 不一致')}</span>${store.state.hostsMaintenance?.nextCheck ? `<span>下次本地检查：${esc(fmtTime(store.state.hostsMaintenance.nextCheck))}</span>` : ''}</div></div>` : store.state.hostsBinding === 'unverified' ? `<div class="alert warning">${icon('warning')}<div><strong>宿主机 Hosts 绑定未验证</strong><span>请配置宿主机目录只读挂载及验证路径。</span></div></div>` : ''}
+    </div>
     ${unresolvedNotice()}
-    ${store.state.hostsClearedAt && !store.config.autoApply ? `<div class="alert warning">${icon('info')}<div><strong>CFHost Hosts 规则已清空</strong><span>自动应用已关闭。下方保留的内部映射尚未写入 Hosts；点击“应用 Hosts”可重新应用。</span></div></div>` : ''}
-    <div class="grid cols-4 stat-grid">
+    <div id="dashboard-hosts-notice" data-dashboard-live>
+      ${store.state.hostsClearedAt && !store.config.autoApply ? `<div class="alert warning">${icon('info')}<div><strong>CFHost Hosts 规则已清空</strong><span>自动应用已关闭。下方保留的内部映射尚未写入 Hosts；点击“应用 Hosts”可重新应用。</span></div></div>` : ''}
+    </div>
+    <div id="dashboard-stats" class="grid cols-4 stat-grid" data-dashboard-live>
       ${statCard('运行状态', store.state.running ? jobLabel(store.state.currentJob) : '空闲', store.state.running ? '任务执行中' : '等待下一次计划任务', 'activity', store.state.running ? '' : 'success', false)}
       ${statCard('受管域名', counts.total, hostsMaintenanceBlocked() ? `${counts.unverified} 个状态待确认` : domainStatusSummary(counts, true), 'globe', 'info', true)}
       ${statCard('候选 IP', candidate.count, candidate.count ? `最低延迟 ${candidate.bestDelay.toFixed(1)} ms` : '尚未执行测速', 'network', '', true)}
@@ -54,9 +58,9 @@ function renderDashboard() {
       <section class="card">
         <div class="card-head">
           <div><h2 class="card-title">域名健康</h2><div class="card-subtitle">当前映射与最近验证状态</div></div>
-          <button class="btn secondary small" data-nav="domains">查看全部 ${icon('chevron')}</button>
+          <button id="dashboard-domains-link" class="btn secondary small" data-nav="domains">查看全部 ${icon('chevron')}</button>
         </div>
-        <div class="card-body">${renderHealthRows()}</div>
+        <div id="dashboard-health" class="card-body" data-dashboard-live>${renderHealthRows()}</div>
       </section>
 
       <section class="card">
@@ -78,14 +82,14 @@ function renderDashboard() {
     <div class="grid cols-2 section">
       <section class="card">
         <div class="card-head">
-          <div><h2 class="card-title">最近任务</h2><div class="card-subtitle">最后 ${history.length} 次运行</div></div>
+          <div><h2 class="card-title">最近任务</h2><div id="dashboard-history-count" class="card-subtitle" data-dashboard-live>最后 ${history.length} 次运行</div></div>
           <button class="btn secondary small" data-nav="operations">历史记录 ${icon('chevron')}</button>
         </div>
-        <div class="card-body">${history.length ? `<div class="timeline">${history.map(historyTimelineItem).join('')}</div>` : emptyState('还没有运行记录')}</div>
+        <div id="dashboard-history" class="card-body" data-dashboard-live>${history.length ? `<div class="timeline">${history.map(historyTimelineItem).join('')}</div>` : emptyState('还没有运行记录')}</div>
       </section>
       <section class="card">
         <div class="card-head"><div><h2 class="card-title">服务与同步</h2><div class="card-subtitle">调度器、Hosts 与 GitHub 状态</div></div></div>
-        <div class="card-body metric-stack">
+        <div id="dashboard-service" class="card-body metric-stack" data-dashboard-live>
           ${infoLine('自动 Repair', store.config.autoRepair ? `每 ${store.config.repairIntervalMinutes} 分钟` : '关闭', store.config.autoRepair ? 'success' : '')}
           ${infoLine('周期全局优化', store.config.optimize.scheduledFull ? `每 ${store.config.optimize.intervalMinutes} 分钟` : '关闭（Repair 只修坏域名）', store.config.optimize.scheduledFull ? 'warning' : 'success')}
           ${infoLine('Hosts 自动应用', store.config.autoApply ? '启用' : '关闭', store.config.autoApply ? 'success' : '')}
@@ -95,6 +99,20 @@ function renderDashboard() {
       </section>
     </div>
   `
+}
+
+function updateDashboardStatus() {
+  const template = document.createElement('template')
+  template.innerHTML = renderDashboard()
+  const notice = $('#dashboard-domain-notice')
+  const nextNotice = template.content.getElementById(notice.id)
+  if (nextNotice.hidden && notice.contains(document.activeElement)) $('#dashboard-domains-link').focus({ preventScroll: true })
+  notice.hidden = nextNotice.hidden
+  notice.className = nextNotice.className
+  for (const section of $$('[data-dashboard-live]')) {
+    const html = template.content.getElementById(section.id).innerHTML
+    if (section.innerHTML !== html) section.innerHTML = html
+  }
 }
 
 function statCard(label, value, foot, iconName, variant = '', animate = false) {
@@ -466,6 +484,26 @@ function domainRowsHTML(domains, filtered) {
   }).join('') : '<tr id="domain-empty"><td colspan="5" class="table-empty">没有符合条件的域名</td></tr>'
 }
 
+function updateDomainActions(actions, nextActions) {
+  const incomingActions = new Map([...nextActions.children].map(button => [Object.keys(button.dataset)[0], button]))
+  for (const button of [...actions.children]) {
+    if (!incomingActions.has(Object.keys(button.dataset)[0])) button.remove()
+  }
+  const current = new Map([...actions.children].map(button => [Object.keys(button.dataset)[0], button]))
+  let position = actions.firstElementChild
+  for (const [action, incoming] of incomingActions) {
+    const button = current.get(action) || incoming
+    if (button !== incoming && button.outerHTML !== incoming.outerHTML) {
+      button.disabled = incoming.disabled
+      button.title = incoming.title
+      button.setAttribute('aria-label', incoming.getAttribute('aria-label'))
+      if (button.innerHTML !== incoming.innerHTML) button.innerHTML = incoming.innerHTML
+    }
+    if (button !== position) actions.insertBefore(button, position)
+    position = button.nextElementSibling
+  }
+}
+
 // Patch only the result region. Re-rendering the whole page would replace the
 // focused search input and lose keystrokes typed while it is detached.
 function updateDomainResults() {
@@ -477,18 +515,23 @@ function updateDomainResults() {
     const focusedAction = focusedRow && Object.keys(active.dataset).find(key => key.endsWith('Domain') || key === 'domainExpand')
     const template = document.createElement('template')
     template.innerHTML = domainRowsHTML(domains, filtered)
+    const nextRows = [...template.content.children]
+    const wanted = new Set(nextRows.map(row => row.id))
+    for (const row of [...rows.children]) {
+      if (!wanted.has(row.id)) row.remove()
+    }
     const existing = new Map([...rows.children].map(row => [row.id, row]))
     let position = rows.firstElementChild
-    for (const nextRow of [...template.content.children]) {
+    for (const nextRow of nextRows) {
       const row = existing.get(nextRow.id) || nextRow
       if (row !== nextRow) {
-        existing.delete(row.id)
         row.className = nextRow.className
         for (const [index, cell] of [...row.cells].entries()) {
           const nextCell = nextRow.cells[index]
           if (cell.outerHTML === nextCell.outerHTML) continue
           const toggle = cell.querySelector('.domain-expand-button')
           const panel = cell.querySelector('.domain-detail-panel')
+          const actions = cell.querySelector('.domain-actions')
           if (toggle) {
             const nextToggle = nextCell.querySelector('.domain-expand-button')
             toggle.setAttribute('aria-expanded', nextToggle.getAttribute('aria-expanded'))
@@ -496,6 +539,8 @@ function updateDomainResults() {
           } else if (panel) {
             const nextPanel = nextCell.querySelector('.domain-detail-panel')
             if (panel.innerHTML !== nextPanel.innerHTML) panel.innerHTML = nextPanel.innerHTML
+          } else if (actions) {
+            updateDomainActions(actions, nextCell.querySelector('.domain-actions'))
           } else {
             cell.replaceWith(nextCell.cloneNode(true))
           }
@@ -504,8 +549,7 @@ function updateDomainResults() {
       if (row !== position) rows.insertBefore(row, position)
       position = row.nextElementSibling
     }
-    for (const row of existing.values()) row.remove()
-    if (focusedRow && document.activeElement !== active) {
+    if (focusedRow && (document.activeElement !== active || active.disabled)) {
       const target = [...focusedRow.querySelectorAll('button:not(:disabled)')].find(button => focusedAction && focusedAction in button.dataset)
       const fallback = focusedRow.querySelector('.domain-expand-button')
       ;(focusedRow.isConnected ? target || fallback : $('#domain-search'))?.focus({ preventScroll: true })

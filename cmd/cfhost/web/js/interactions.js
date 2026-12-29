@@ -545,6 +545,7 @@ const mobileSidebar = matchMedia('(max-width: 960px)')
 function openSidebar() {
   closeAppearance()
   const sidebar = $('#sidebar')
+  sidebar.inert = false
   document.documentElement.classList.add('sidebar-open')
   sidebar.setAttribute('role', 'dialog')
   sidebar.setAttribute('aria-modal', 'true')
@@ -564,6 +565,7 @@ function closeSidebar() {
   sidebar.removeAttribute('aria-modal')
   trigger?.setAttribute('aria-expanded', 'false')
   if (mobileSidebar.matches) trigger?.focus({ preventScroll: true })
+  sidebar.inert = mobileSidebar.matches
 }
 
 function updateSettingsNav() {

@@ -57,7 +57,7 @@ async function handleClick(event) {
       updateShellStatus()
       toast('已刷新', '配置和运行状态已重新读取。', 'success')
     } catch (error) {
-      updateConnectionError(error)
+      updateShellStatus()
       toast('刷新失败', error.message, 'error')
     } finally {
       actionButton.removeAttribute('aria-busy')
@@ -72,10 +72,10 @@ async function handleClick(event) {
     await discoverTrackerSamplesNow()
   } else if (action === 'copy-logs') {
     try {
-      const { filtered } = filteredLogs()
-      if (!filtered.length) return
-      await navigator.clipboard.writeText(filtered.join('\n'))
-      toast('日志已复制', `${filtered.length} 行`, 'success')
+      const logs = store.renderedLogs
+      if (!logs.length) return
+      await navigator.clipboard.writeText(logs.join('\n'))
+      toast('日志已复制', `${logs.length} 行`, 'success')
     } catch (error) {
       toast('复制失败', error.message, 'error')
     }
@@ -299,6 +299,7 @@ $('#modal-overlay').addEventListener('click', event => {
 window.addEventListener('hashchange', routeChanged)
 mobileSidebar.addEventListener('change', event => {
   if (!event.matches) closeSidebar()
+  $('#sidebar').inert = event.matches
 })
 
 window.addEventListener('scroll', () => {
@@ -319,6 +320,7 @@ window.addEventListener('beforeunload', event => {
 async function boot() {
   localStorage.removeItem('cfhost-sidebar-collapsed')
   document.documentElement.classList.remove('sidebar-collapsed')
+  $('#sidebar').inert = mobileSidebar.matches
 
   renderNavigation()
   renderAppearance()

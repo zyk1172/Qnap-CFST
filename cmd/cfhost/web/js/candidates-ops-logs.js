@@ -225,6 +225,7 @@ function updateLogResults() {
   const content = $('#log-content')
   if (content) {
     content.innerHTML = logLinesHTML(filtered)
+    store.renderedLogs = filtered
     if (!store.logPaused) content.scrollTop = content.scrollHeight
   }
   const count = $('#log-count')
@@ -235,6 +236,7 @@ function updateLogResults() {
 
 function renderLogs() {
   const { logs, filtered } = filteredLogs()
+  store.renderedLogs = filtered
   return `
     ${pageHeader('日志', '实时查看 CFST、Repair、Tracker、Hosts 与同步运行日志。',
       `<button class="btn secondary" data-action="copy-logs" ${filtered.length ? '' : 'disabled'}>${icon('copy')}复制当前日志</button>

@@ -89,6 +89,7 @@ const store = {
   logQuery: '',
   logPaused: false,
   frozenLogs: [],
+  renderedLogs: [],
   commandIndex: 0,
   commandItems: [],
   modalResolver: null,
@@ -165,39 +166,55 @@ async function readAPI(path) {
   }
 }
 
+function readStatus({ fresh = false } = {}) {
+  if (!fresh && store.statusRequest) return store.statusRequest
+
+  // A manual refresh supersedes an older poll. Subsequent polls share the new read.
+  const request = readAPI('/api/status').then(state => {
+    if (store.statusRequest !== request) return false
+    store.state = state
+    store.statusCheckedAt = new Date().toISOString()
+    store.connectionError = ''
+    return true
+  }, error => {
+    if (store.statusRequest !== request) return false
+    store.connectionError = String(error.message || error)
+    throw error
+  }).finally(() => {
+    if (store.statusRequest === request) store.statusRequest = null
+  })
+  store.statusRequest = request
+  return request
+}
+
 async function loadAll() {
-  const [config, state] = await Promise.all([readAPI('/api/config'), readAPI('/api/status')])
-  store.config = config
-  store.configDraft = deepClone(config)
-  store.state = state
-  store.statusCheckedAt = new Date().toISOString()
-  store.connectionError = ''
+  const [config, status] = await Promise.allSettled([readAPI('/api/config'), readStatus({ fresh: true })])
+  if (status.status === 'rejected') throw status.reason
+  if (config.status === 'rejected') throw config.reason
+  store.config = config.value
+  store.configDraft = deepClone(config.value)
   store.dirty = false
 }
 
 async function refreshStatus({ quiet = false } = {}) {
-  // Share slow polling requests instead of queueing another one every 3 seconds.
-  if (!store.statusRequest) store.statusRequest = readAPI('/api/status')
-  const request = store.statusRequest
   try {
-    store.state = await request
-    store.statusCheckedAt = new Date().toISOString()
-    store.connectionError = ''
+    if (!await readStatus()) return
+  } catch {
     updateShellStatus()
-    const nextSignature = pageRefreshSignature()
-    if (!quiet && canAutoRender() && nextSignature !== store.renderSignature) {
-      if (store.page === 'domains') {
-        updateDomainResults()
-        store.renderSignature = nextSignature
-      } else {
-        renderPage(false, false)
-      }
-    }
-  } catch (error) {
-    updateConnectionError(error)
-  } finally {
-    if (store.statusRequest === request) store.statusRequest = null
+    return
   }
+  updateShellStatus()
+  const nextSignature = pageRefreshSignature()
+  if (quiet || !canAutoRender() || nextSignature === store.renderSignature) return
+
+  if (store.page === 'domains') {
+    updateDomainResults()
+  } else if (store.page === 'dashboard') {
+    updateDashboardStatus()
+  } else {
+    renderPage(false, false)
+  }
+  store.renderSignature = nextSignature
 }
 
 function canAutoRender() {
@@ -224,6 +241,7 @@ function pageRefreshSignature(page = store.page, state = store.state) {
       domainStatus: state.domainStatus,
       automaticPending: state.automaticRepair?.pending,
       manualQueue: state.manualQueue,
+      maintenancePaused: state.maintenancePaused,
       hostsBinding: state.hostsBinding,
       hostsMaintenance: state.hostsMaintenance,
       hostsClearedAt: state.hostsClearedAt,
@@ -437,11 +455,6 @@ function updateShellStatus() {
   }
   const badge = $('#domain-nav-badge')
   if (badge) badge.textContent = String((store.config?.domains || []).filter(domain => domain.enabled).length)
-}
-
-function updateConnectionError(error) {
-  store.connectionError = String(error.message || error)
-  updateShellStatus()
 }
 
 function pageHeader(title, description, actions = '') {

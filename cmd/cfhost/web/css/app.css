@@ -424,7 +424,7 @@ kbd {
 .alert span { color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
 .alert .alert-line { display: block; margin-top: 2px; }
 .alert-action { margin-top: 10px; }
-#connection-notice[hidden], #operation-current-job[hidden] { display: none; }
+#connection-notice[hidden], #dashboard-domain-notice[hidden], #operation-current-job[hidden] { display: none; }
 #operation-progress { white-space: normal; overflow-wrap: anywhere; }
 
 .toolbar { display: flex; align-items: center; gap: var(--control-gap); margin-bottom: 14px; flex-wrap: wrap; }
