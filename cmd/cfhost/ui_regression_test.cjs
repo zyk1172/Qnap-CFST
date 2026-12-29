@@ -608,16 +608,27 @@ test('one cooling source is not displayed as a global download freeze', () => {
   assert.equal(vm.runInContext('cfstCooldownMeta().label', f.context), '部分源冷却')
 })
 
-test('Tracker UI distinguishes accepted, rejected and unconfirmed announce results', () => {
+test('Tracker UI marks a multi-IP report as a healthy connection', () => {
   const f = fixture()
   f.store.config.tracker = { realAnnounce: true }
-  for (const [announce, passed, label] of [
-    ['accepted', true, 'Tracker 已接受汇报'],
-    ['rejected', false, '候选可达，汇报被拒'],
-    ['unconfirmed', false, '候选可达，汇报未确认'],
+  for (const [announce, passed, label, variant] of [
+    ['accepted', true, 'Tracker 已接受汇报', 'success'],
+    ['multi-ip', false, 'Tracker 连接正常', 'success'],
+    ['rejected', false, '候选可达，汇报被拒', 'warning'],
+    ['unconfirmed', false, '候选可达，汇报未确认', 'warning'],
   ]) {
     f.store.state.trackerSamples = { 'site.example': { available: true, tested: true, reachable: true, passed, announce } }
     const result = vm.runInContext("trackerSampleMeta({ host: 'site.example', mode: 'tracker', class: 'latency' })", f.context)
     assert.equal(result.label, label)
+    assert.equal(result.variant, variant)
   }
+  vm.runInContext(readFileSync(join(__dirname, 'web/js/dashboard-domains.js'), 'utf8'), f.context)
+  f.store.trackerRuntime = { 'site.example': { data: {
+    trackerStatus: 'ConnectedMultiIP', matchedTorrents: 1, connectedTorrents: 1, connectedPercent: 100,
+    lastAnnounceResult: 'PTT:多IP汇报同一资源',
+  } } }
+  const runtime = vm.runInContext("trackerRuntimePanel({ host: 'site.example', mode: 'tracker' })", f.context)
+  assert.match(runtime, /chip success[^>]*><span class="dot"><\/span>连接正常/)
+  assert.match(runtime, /连接 1 · 失败 0/)
+  assert.match(runtime, /PTT:多IP汇报同一资源/)
 })

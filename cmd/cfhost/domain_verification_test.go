@@ -150,6 +150,58 @@ func TestTrackerReachabilityAloneCannotAdoptNewMapping(t *testing.T) {
 	}
 }
 
+func TestTrackerMultiIPReportPassesAutomaticRepair(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		current string
+	}{
+		{name: "retain a current mapping", current: "104.16.0.1"},
+		{name: "verify a candidate for an unmapped domain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, cfg := prepareAutomaticApp(t)
+			d := Domain{Host: "tracker.example", Class: "latency", Mode: "tracker", Enabled: true}
+			const candidate = "104.16.0.2"
+			cfg.Domains = []Domain{d}
+			cfg.Tracker.RealAnnounce = true
+			if err := os.WriteFile(cfg.Tracker.SamplesPath, []byte(d.Host+"\t/announce\t"+testHashA+"\thttps://"+d.Host+"/announce\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			a.config = cfg
+			a.lookupDomainIPs = nil
+			if tc.current != "" {
+				a.state.Mappings[d.Host] = tc.current
+			}
+			a.state.Candidates = []Candidate{{IP: candidate, ObservedAt: time.Now().Format(time.RFC3339Nano)}}
+			a.state.DomainHealth[d.Host] = DomainHealth{FailureStreak: 2, FailureClass: "application-response"}
+			reason := "PTT:多 IP 汇报同一资源，等缓存过期"
+			var tried []string
+			probe := func(_ context.Context, domain Domain, ip string, cfg Config, _ map[string]TrackerSample) (bool, string) {
+				tried = append(tried, ip)
+				verdict := evaluateTrackerResponse([]byte(fmt.Sprintf("d14:failure reason%d:%se", len(reason), reason)))
+				a.recordTrackerVerdict(cfg, domain, verdict)
+				return verdict.Reachable, verdict.Detail
+			}
+			if err := a.runAutomaticRepairWithPolicy(context.Background(), cfg, shortAutomaticPolicy(), probe); err != nil {
+				t.Fatal(err)
+			}
+			wantIP := tc.current
+			if wantIP == "" {
+				wantIP = candidate
+			}
+			health := a.state.DomainHealth[d.Host]
+			status := a.state.DomainStatus[d.Host]
+			sample := a.state.TrackerSamples[d.Host]
+			if a.state.Mappings[d.Host] != wantIP || !reflect.DeepEqual(tried, []string{wantIP}) || health.FailureStreak != 0 || health.FailureClass != "" || health.LastVerifiedIP != wantIP || strings.Contains(status, "unresolved") || a.state.CandidateRefresh.Requested {
+				t.Fatalf("unexpected repair result: status=%q tried=%v health=%+v", status, tried, health)
+			}
+			if !sample.Reachable || sample.Passed || sample.Announce != trackerMultiIPAnnounce || !strings.Contains(sample.Detail, reason) {
+				t.Fatalf("expected a connectivity confirmation with original announce detail: %+v", sample)
+			}
+		})
+	}
+}
+
 func trackerVerificationApp(t *testing.T, acceptedAt time.Time, failure bool) (*App, Config, *atomic.Int32) {
 	t.Helper()
 	a, cfg := prepareAutomaticApp(t)
@@ -234,7 +286,7 @@ func TestTrackerMappingProtectedByFreshTransmissionSuccess(t *testing.T) {
 			status := a.state.DomainStatus[host]
 			if tc.wantRetained {
 				h := a.state.DomainHealth[host]
-				if a.state.Mappings[host] != current || !reflect.DeepEqual(tried, []string{current}) || h.LastSuccess != oldSuccess || h.FailureStreak != 1 || h.FailureClass != "restricted-edge" || h.NextCheck != "" || !strings.Contains(status, "Transmission announce accepted · direct unconfirmed") || a.state.CandidateRefresh.Requested || reannounces.Load() != 0 {
+				if a.state.Mappings[host] != current || !reflect.DeepEqual(tried, []string{current}) || h.LastSuccess != oldSuccess || h.FailureStreak != 1 || h.FailureClass != "restricted-edge" || h.NextCheck != "" || !strings.Contains(status, "Transmission connection verified · direct unconfirmed") || a.state.CandidateRefresh.Requested || reannounces.Load() != 0 {
 					t.Fatalf("healthy mapping not safely retained: status=%q tried=%v health=%+v", status, tried, h)
 				}
 			} else if a.state.Mappings[host] != next || !strings.Contains(status, "verified") {

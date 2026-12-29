@@ -178,7 +178,13 @@ func (a *App) loadState() {
 	s.CurrentDomain = ""
 	s.Progress = JobProgress{}
 	for host, sample := range s.TrackerSamples {
-		if sample.Tested && sample.Passed && sample.Announce == "" {
+		if sample.Tested && (sample.Reachable || sample.Passed) && strings.HasPrefix(sample.Detail, trackerRejectedDetail) && trackerReportsMultipleIPs(sample.Detail) {
+			sample.Reachable = true
+			sample.Passed = false
+			sample.Announce = trackerMultiIPAnnounce
+			sample.Detail = trackerMultiIPDetail + strings.TrimPrefix(sample.Detail, trackerRejectedDetail)
+			s.TrackerSamples[host] = sample
+		} else if sample.Tested && sample.Passed && sample.Announce == "" {
 			sample.Reachable = true
 			sample.Passed = strings.HasPrefix(sample.Detail, "announce accepted")
 			switch {

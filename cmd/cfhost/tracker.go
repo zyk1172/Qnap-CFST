@@ -205,6 +205,17 @@ type trackerProbeVerdict struct {
 	Detail    string
 }
 
+const (
+	trackerRejectedDetail  = "announce rejected · candidate reachable · "
+	trackerMultiIPDetail   = "tracker connected · multiple IP report · "
+	trackerMultiIPAnnounce = "multi-ip"
+)
+
+func trackerReportsMultipleIPs(reason string) bool {
+	normalized := strings.ToLower(strings.Join(strings.Fields(reason), ""))
+	return strings.Contains(normalized, "多ip汇报同一资源") || strings.Contains(normalized, "多ip匯報同一資源")
+}
+
 func evaluateTrackerResponse(body []byte) trackerProbeVerdict {
 	trimmed := bytes.TrimSpace(body)
 	keys, failureReason, ok := parseTrackerDictionary(trimmed)
@@ -223,10 +234,13 @@ func evaluateTrackerResponse(body []byte) trackerProbeVerdict {
 				Detail:    "tracker unreachable · " + reason,
 			}
 		}
+		if trackerReportsMultipleIPs(reason) {
+			return trackerProbeVerdict{Reachable: true, Reason: reason, Detail: trackerMultiIPDetail + reason}
+		}
 		return trackerProbeVerdict{
 			Reachable: true,
 			Reason:    reason,
-			Detail:    "announce rejected · candidate reachable · " + reason,
+			Detail:    trackerRejectedDetail + reason,
 		}
 	}
 	if keys["interval"] || keys["peers"] || keys["peers6"] {

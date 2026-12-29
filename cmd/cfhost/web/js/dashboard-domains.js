@@ -236,6 +236,7 @@ function trackerRuntimePanel(domain) {
   const trackerStatus = runtime.trackerStatus || 'Waiting'
   const statusLabel = ({
     Working: '正常',
+    ConnectedMultiIP: '连接正常',
     Connected: '已连接（业务返回）',
     Partial: '部分失败',
     Error: '连接失败',
@@ -248,7 +249,7 @@ function trackerRuntimePanel(domain) {
   const errors = Number(runtime.connectionFailures) || 0
   const connectedPercent = Number(runtime.connectedPercent) || 0
   const thresholdHealthy = errors <= 5 && connectedPercent >= 90
-  const trackerVariant = trackerStatus === 'Working' || trackerStatus === 'Connected'
+  const trackerVariant = trackerStatus === 'Working' || trackerStatus === 'Connected' || trackerStatus === 'ConnectedMultiIP'
     ? 'success'
     : trackerStatus === 'Waiting' || trackerStatus === 'NoActive' || (trackerStatus === 'Partial' && thresholdHealthy)
       ? 'warning'

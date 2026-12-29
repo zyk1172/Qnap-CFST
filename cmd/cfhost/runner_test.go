@@ -129,7 +129,8 @@ func TestEvaluateTrackerResponseTreatsTrackerErrorsAsReachable(t *testing.T) {
 	}{
 		{"accepted announce", "d8:intervali1800e5:peers0:e", true, true},
 		{"accepted peers only", "d5:peers6:abcdefe", true, true},
-		{"PTT anti-abuse error still proves connectivity", bencodeFailure("PTT:多IP汇报同一资源，等缓存过期或修改qb高级里的网络接口"), true, false},
+		{"PTT multi-IP report confirms connectivity", bencodeFailure("PTT:多IP汇报同一资源，等缓存过期或修改qb高级里的网络接口"), true, false},
+		{"403 overrides a multi-IP report", bencodeFailure("Tracker HTTP response 403 · 多IP汇报同一资源"), false, false},
 		{"missing peer id still proves connectivity", bencodeFailure("Missing key peer_id"), true, false},
 		{"even IP-ban business error proves tracker connectivity", bencodeFailure("your ip is banned"), true, false},
 		{"403 failure dictionary is unreachable", bencodeFailure("Tracker HTTP response 403 (Forbidden)"), false, false},
@@ -148,6 +149,25 @@ func TestEvaluateTrackerResponseTreatsTrackerErrorsAsReachable(t *testing.T) {
 			t.Fatalf("%s: reachable=%v accepted=%v, want reachable=%v accepted=%v detail=%q",
 				tc.name, verdict.Reachable, verdict.Accepted, tc.reachable, tc.accepted, verdict.Detail)
 		}
+	}
+}
+
+func TestLoadStateNormalizesRecordedTrackerMultiIPReport(t *testing.T) {
+	a := &App{dataDir: t.TempDir(), config: defaultConfig()}
+	state := `{"trackerSamples":{
+		"multi.example":{"available":true,"tested":true,"reachable":true,"announce":"rejected","detail":"announce rejected · candidate reachable · PTT:多IP汇报同一资源"},
+		"auth.example":{"available":true,"tested":true,"reachable":true,"announce":"rejected","detail":"announce rejected · candidate reachable · invalid passkey"}
+	}}`
+	if err := os.WriteFile(filepath.Join(a.dataDir, "state.json"), []byte(state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.loadState()
+	sample := a.state.TrackerSamples["multi.example"]
+	if !sample.Reachable || sample.Passed || sample.Announce != trackerMultiIPAnnounce || !strings.HasPrefix(sample.Detail, trackerMultiIPDetail) {
+		t.Fatalf("legacy multi-IP report was not reclassified: %+v", sample)
+	}
+	if sample := a.state.TrackerSamples["auth.example"]; sample.Announce != "rejected" {
+		t.Fatalf("another site's rejection changed: %+v", sample)
 	}
 }
 

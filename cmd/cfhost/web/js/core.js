@@ -526,7 +526,7 @@ function budgetWaitUntil(message) {
 }
 
 function trackerMappingRetained(status) {
-  return /^retained · \S+ · Transmission announce accepted · direct (?:unconfirmed|probe failed) · /i.test(status || '')
+  return /^retained · \S+ · Transmission (?:connection verified|announce accepted) · direct (?:unconfirmed|probe failed) · /i.test(status || '')
 }
 
 function domainHealthStatus(domain) {
@@ -594,6 +594,9 @@ function trackerSampleMeta(domain) {
   }
 
   const testedAt = sample.lastTest ? ` · ${fmtTime(sample.lastTest, true)}` : ''
+  if (sample.reachable && sample.announce === 'multi-ip') {
+    return { label: 'Tracker 连接正常', variant: 'success', detail: `${source}${testedAt} · 多 IP 汇报 · ${sample.detail || ''}` }
+  }
   if (sample.reachable && !sample.passed) {
     return { label: sample.announce === 'rejected' ? '候选可达，汇报被拒' : '候选可达，汇报未确认', variant: 'warning', detail: `${source}${testedAt} · ${sample.detail || ''}` }
   }

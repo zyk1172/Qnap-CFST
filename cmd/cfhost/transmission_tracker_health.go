@@ -56,6 +56,7 @@ type transmissionDomainHealth struct {
 	Evaluated              int
 	Connected              int
 	Working                int
+	MultiIPReports         int
 	BusinessErrors         int
 	ServerErrors           int
 	ConnectionFailures     int
@@ -65,7 +66,7 @@ type transmissionDomainHealth struct {
 	FailureTorrentIDs      []int
 	LatestFailure          downloaderTrackerFailure
 	LatestForbiddenFailure downloaderTrackerFailure
-	LatestWorkingAt        int64
+	LatestVerifiedAt       int64
 }
 
 type transmissionTrackerRuntimeIssue struct {
@@ -270,6 +271,9 @@ func transmissionTrackerStatusLabel(stat transmissionTrackerStat) string {
 		return "Working"
 	}
 	if stat.HasAnnounced {
+		if trackerReportsMultipleIPs(reason) {
+			return "ConnectedMultiIP"
+		}
 		return "ConnectedError"
 	}
 	return "Waiting"
@@ -303,13 +307,18 @@ func transmissionDomainHealthForTarget(rows []transmissionTrackerStatsRow, targe
 			continue
 		}
 		out.Matched++
-		switch transmissionTrackerStatusLabel(*stat) {
-		case "Working":
+		label := transmissionTrackerStatusLabel(*stat)
+		switch label {
+		case "Working", "ConnectedMultiIP":
 			out.Evaluated++
 			out.Connected++
-			out.Working++
-			if stat.LastAnnounceTime > out.LatestWorkingAt {
-				out.LatestWorkingAt = stat.LastAnnounceTime
+			if label == "Working" {
+				out.Working++
+			} else {
+				out.MultiIPReports++
+			}
+			if stat.LastAnnounceTime > out.LatestVerifiedAt {
+				out.LatestVerifiedAt = stat.LastAnnounceTime
 			}
 		case "ConnectedError":
 			out.Evaluated++
@@ -455,6 +464,8 @@ func aggregateTransmissionTrackerRuntime(rows []transmissionTrackerStatsRow, tar
 		out.TrackerStatus = "Connected"
 	case out.WorkingTorrents > 0:
 		out.TrackerStatus = "Working"
+	case health.MultiIPReports > 0:
+		out.TrackerStatus = "ConnectedMultiIP"
 	default:
 		out.TrackerStatus = "Waiting"
 	}
@@ -697,10 +708,11 @@ func (a *App) evaluateTransmissionTrackerKeepaliveForTargets(ctx context.Context
 }
 
 func transmissionSupportsRetainingMapping(health transmissionDomainHealth, state TrackerKeepaliveRuntime, currentIP string, now time.Time) bool {
-	if currentIP == "" || state.MappingIP != currentIP || health.Working == 0 || health.Working != health.Evaluated || health.LatestWorkingAt <= 0 {
+	verified := health.Working + health.MultiIPReports
+	if currentIP == "" || state.MappingIP != currentIP || verified == 0 || verified != health.Evaluated || health.LatestVerifiedAt <= 0 {
 		return false
 	}
-	success := time.Unix(health.LatestWorkingAt, 0)
+	success := time.Unix(health.LatestVerifiedAt, 0)
 	if now.Before(success) || now.Sub(success) > trackerKeepaliveInterval {
 		return false
 	}
