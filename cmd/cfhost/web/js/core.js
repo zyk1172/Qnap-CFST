@@ -94,6 +94,8 @@ const store = {
   modalResolver: null,
   polling: null,
   statusRequest: null,
+  statusCheckedAt: '',
+  connectionError: '',
   configSaving: false,
   renderSignature: '',
 }
@@ -150,28 +152,46 @@ async function api(path, options = {}) {
   try { return JSON.parse(text) } catch { return text }
 }
 
+async function readAPI(path) {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    return await api(path, { signal: controller.signal })
+  } catch (error) {
+    if (error.name === 'AbortError' && controller.signal.aborted) throw new Error('请求超时，请重试')
+    throw error
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 async function loadAll() {
-  const [config, state] = await Promise.all([api('/api/config'), api('/api/status')])
+  const [config, state] = await Promise.all([readAPI('/api/config'), readAPI('/api/status')])
   store.config = config
   store.configDraft = deepClone(config)
   store.state = state
+  store.statusCheckedAt = new Date().toISOString()
+  store.connectionError = ''
   store.dirty = false
 }
 
 async function refreshStatus({ quiet = false } = {}) {
   // Share slow polling requests instead of queueing another one every 3 seconds.
-  if (!store.statusRequest) {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 10000)
-    store.statusRequest = api('/api/status', { signal: controller.signal }).finally(() => clearTimeout(timeout))
-  }
+  if (!store.statusRequest) store.statusRequest = readAPI('/api/status')
   const request = store.statusRequest
   try {
     store.state = await request
+    store.statusCheckedAt = new Date().toISOString()
+    store.connectionError = ''
     updateShellStatus()
     const nextSignature = pageRefreshSignature()
     if (!quiet && canAutoRender() && nextSignature !== store.renderSignature) {
-      renderPage(false, false)
+      if (store.page === 'domains') {
+        updateDomainResults()
+        store.renderSignature = nextSignature
+      } else {
+        renderPage(false, false)
+      }
     }
   } catch (error) {
     updateConnectionError(error)
@@ -202,6 +222,8 @@ function pageRefreshSignature(page = store.page, state = store.state) {
       lastOptimize: state.lastOptimize,
       mappings: state.mappings,
       domainStatus: state.domainStatus,
+      automaticPending: state.automaticRepair?.pending,
+      manualQueue: state.manualQueue,
       hostsBinding: state.hostsBinding,
       hostsMaintenance: state.hostsMaintenance,
       hostsClearedAt: state.hostsClearedAt,
@@ -220,6 +242,7 @@ function pageRefreshSignature(page = store.page, state = store.state) {
       mappings: state.mappings,
       domainStatus: state.domainStatus,
       domainHealth: state.domainHealth,
+      automaticPending: state.automaticRepair?.pending,
       candidateSweeps: state.candidateSweeps,
       manualQueue: state.manualQueue,
       maintenancePaused: state.maintenancePaused,
@@ -333,74 +356,70 @@ function updateNavigation() {
   $('#page-eyebrow').textContent = meta.eyebrow
 }
 
-function liveProgressText() {
+function liveProgressText(compact = false) {
   const progress = store.state?.progress || {}
   if (!progress.stage) return ''
   const parts = []
   const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0))
   parts.push(`${percent}%`)
-  if (progress.step && progress.steps) parts.push(`${progress.step}/${progress.steps}`)
   parts.push(progress.stage)
-  if (progress.detail) parts.push(progress.detail)
+  if (!compact && progress.step && progress.steps) parts.push(`${progress.step}/${progress.steps}`)
+  if (!compact && progress.detail) parts.push(progress.detail)
   return parts.join(' · ')
 }
 
 function updateSidebarProgress(running, fallbackSubtitle) {
   const subtitle = $('#sidebar-subtitle')
-  const primary = $('#sidebar-subtitle-text')
-  const duplicate = $('#sidebar-subtitle-copy')
   const track = $('#sidebar-progress-track')
   const fill = $('#sidebar-progress-fill')
-  if (!subtitle || !primary || !duplicate || !track || !fill) return
-
-  const progressText = running ? liveProgressText() : ''
-  if (running && progressText) {
-    primary.textContent = progressText
-    duplicate.textContent = progressText
-    subtitle.classList.add('is-progress')
-    track.classList.add('is-active')
-    track.setAttribute('aria-hidden', 'false')
-    const percent = Math.max(0, Math.min(100, Number(store.state?.progress?.percent) || 0))
-    fill.style.width = `${percent}%`
-    return
+  const progressText = running ? liveProgressText(true) : ''
+  const percent = progressText ? Math.max(0, Math.min(100, Number(store.state?.progress?.percent) || 0)) : 0
+  subtitle.textContent = progressText || fallbackSubtitle
+  track.classList.toggle('is-active', !!progressText)
+  track.setAttribute('aria-hidden', String(!progressText))
+  track.setAttribute('aria-valuenow', String(percent))
+  track.setAttribute('aria-valuetext', progressText)
+  fill.style.transform = `scaleX(${percent / 100})`
+  const top = $('#job-progress')
+  top.classList.toggle('is-active', !!progressText)
+  top.firstElementChild.style.transform = `scaleX(${percent / 100})`
+  const operation = $('#operation-current-job')
+  if (operation) {
+    operation.hidden = !running
+    $('#operation-progress').textContent = running ? liveProgressText() || '任务执行中' : ''
   }
-
-  primary.textContent = fallbackSubtitle
-  duplicate.textContent = ''
-  subtitle.classList.remove('is-progress')
-  track.classList.remove('is-active')
-  track.setAttribute('aria-hidden', 'true')
-  fill.style.width = '0%'
 }
 
 function updateShellStatus() {
-  const running = !!store.state?.running
+  const disconnected = !!store.connectionError
+  const running = !disconnected && !!store.state?.running
   const blocked = hostsMaintenanceBlocked()
   const error = store.state?.lastError
   const waitingUntil = budgetWaitUntil(error)
   const counts = statusCounts()
-  const unresolved = counts.failed > 0 || counts.unverified > 0
-  const text = blocked ? '维护已暂停' : running
+  const unresolved = counts.failed > 0 || counts.unverified > 0 || counts.paused > 0
+  const text = disconnected ? '连接失败' : blocked ? '维护已暂停' : running
     ? jobLabel(store.state.currentJob)
     : waitingUntil ? '等待自动测速间隔'
     : error
       ? '需要注意'
-      : unresolved
-        ? '有域名待处理'
-        : '运行正常'
-  const subtitle = blocked ? 'Hosts 异常，等待重新检查；当前映射状态待确认' : running
+      : counts.failed || counts.paused ? '有域名待处理'
+      : counts.unverified ? '有域名直连待确认'
+      : counts.queued ? '有域名等待验证'
+      : '运行正常'
+  const subtitle = disconnected ? '显示上次收到的运行数据' : blocked ? 'Hosts 异常，等待重新检查；当前映射状态待确认' : running
     ? (store.state.currentJob === 'maintain' && store.state.currentDomain
         ? `正在维护 ${store.state.currentDomain}`
         : '任务执行中')
     : waitingUntil ? `自动任务最早 ${fmtTime(waitingUntil)}；手动操作可立即执行`
     : error
       ? String(error)
-      : unresolved
-        ? [counts.failed && `${counts.failed} 个域名待处理`, counts.unverified && `${counts.unverified} 个域名直连待确认`].filter(Boolean).join(' · ')
+      : unresolved || counts.queued
+        ? domainStatusSummary(counts)
         : store.state?.lastSuccess
           ? `最近成功 ${fmtTime(store.state.lastSuccess, true)}`
           : 'CFHost Service'
-  const statusClass = blocked ? 'is-error' : running ? 'is-running' : waitingUntil ? 'is-warning' : error ? 'is-error' : unresolved ? 'is-warning' : 'is-ok'
+  const statusClass = disconnected || blocked ? 'is-error' : running ? 'is-running' : waitingUntil ? 'is-warning' : error ? 'is-error' : unresolved ? 'is-warning' : counts.queued ? 'is-running' : 'is-ok'
   $('#sidebar-status').textContent = text
   updateSidebarProgress(running, subtitle)
   const sideDot = $('#sidebar-status-dot')
@@ -409,16 +428,20 @@ function updateShellStatus() {
   const dot = top.firstElementChild
   if (dot.className !== `status-dot ${statusClass}`) dot.className = `status-dot ${statusClass}`
   if (top.lastElementChild.textContent !== text) top.lastElementChild.textContent = text
-  $('#job-progress').classList.toggle('is-active', running)
+  const notice = $('#connection-notice')
+  notice.hidden = !disconnected
+  if (disconnected) {
+    const detail = $('#connection-detail')
+    const message = `显示上次收到的数据（${fmtTime(store.statusCheckedAt)}）。${store.connectionError}`
+    if (detail.textContent !== message) detail.textContent = message
+  }
   const badge = $('#domain-nav-badge')
   if (badge) badge.textContent = String((store.config?.domains || []).filter(domain => domain.enabled).length)
 }
 
 function updateConnectionError(error) {
-  $('#sidebar-status').textContent = '连接失败'
-  updateSidebarProgress(false, String(error.message || error))
-  $('#sidebar-status-dot').className = 'status-dot is-error'
-  $('#topbar-service').innerHTML = '<span class="status-dot is-error"></span><span>连接失败</span>'
+  store.connectionError = String(error.message || error)
+  updateShellStatus()
 }
 
 function pageHeader(title, description, actions = '') {
@@ -466,7 +489,7 @@ function renderPage(animate = true, animateDashboardNumbers = animate) {
     settings: renderSettings,
     guide: renderGuide,
   }
-  $('#page-host').innerHTML = `<div class="page-route ${animate ? 'is-entering' : ''}">${renderers[store.page]()}</div>`
+  $('#page-content').innerHTML = `<div class="page-route ${animate ? 'is-entering' : ''}">${renderers[store.page]()}</div>`
   hydrateIcons()
   updateShellStatus()
   if (store.page === 'dashboard' && animateDashboardNumbers) animateNumbers()
@@ -493,21 +516,40 @@ function trackerMappingRetained(status) {
   return /^retained · \S+ · Transmission announce accepted · direct (?:unconfirmed|probe failed) · /i.test(status || '')
 }
 
-function statusCounts() {
-  const domains = store.config.domains || []
-  const enabled = domains.filter(domain => domain.enabled)
-  if (hostsMaintenanceBlocked()) return { total: enabled.length, ok: 0, failed: 0, unverified: enabled.length, disabled: domains.length - enabled.length }
-  const mapped = store.state.mappings || {}
-  const statuses = store.state.domainStatus || {}
-  let ok = 0
-  let unverified = 0
-  for (const domain of enabled) {
-    const status = statuses[domain.host] || ''
-    if (!mapped[domain.host] || maintenancePauseFor(domain.host)) continue
-    if (trackerMappingRetained(status)) unverified++
-    else if (!/stale retained|unresolved/i.test(status)) ok++
+function domainHealthStatus(domain) {
+  if (!domain.enabled) return { kind: 'disabled', label: '停用', tone: '' }
+  if (hostsMaintenanceBlocked()) return { kind: 'unverified', label: '状态待确认', tone: 'warning' }
+  if (maintenancePauseFor(domain.host)) return { kind: 'paused', label: '维护已暂停', tone: 'warning' }
+  const state = store.state || {}
+  const source = domain.class === 'follow' ? domain.follow : domain.host
+  const status = state.domainStatus?.[domain.host] || ''
+  const sourceStatus = state.domainStatus?.[source] || ''
+  if (state.mappings?.[domain.host] && trackerMappingRetained(sourceStatus)) {
+    return { kind: 'unverified', label: domain.class === 'follow' ? '跟随源直连待确认' : '直连待确认', tone: 'warning' }
   }
-  return { total: enabled.length, ok, failed: enabled.length - ok - unverified, unverified, disabled: domains.length - enabled.length }
+  const queued = state.automaticRepair?.pending?.[source]
+    || state.manualQueue?.some(job => job.pending?.[source] || job.refreshTargets?.includes(source))
+    || /continuation pending|verification deferred|retry deferred|待续|等待补充候选/i.test(sourceStatus)
+  if (queued) return { kind: 'queued', label: domain.class === 'follow' ? '等待跟随源验证' : '等待验证续跑', tone: 'info' }
+  if (!state.mappings?.[domain.host] || /stale retained|unresolved/i.test(status)) {
+    return { kind: 'failed', label: '待处理', tone: 'warning' }
+  }
+  return { kind: 'ok', label: '正常', tone: 'success' }
+}
+
+function statusCounts() {
+  const counts = { total: 0, ok: 0, failed: 0, unverified: 0, paused: 0, queued: 0, disabled: 0 }
+  for (const domain of store.config.domains || []) {
+    counts[domainHealthStatus(domain).kind]++
+    if (domain.enabled) counts.total++
+  }
+  return counts
+}
+
+function domainStatusSummary(counts, includeHealthy = false) {
+  return [includeHealthy && `${counts.ok} 正常`, counts.queued && `${counts.queued} 等待验证`,
+    counts.unverified && `${counts.unverified} 直连待确认`, counts.paused && `${counts.paused} 已暂停`,
+    counts.failed && `${counts.failed} 待处理`].filter(Boolean).join(' · ')
 }
 
 function trackerSampleMeta(domain) {

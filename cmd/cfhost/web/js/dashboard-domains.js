@@ -1,28 +1,24 @@
 function unresolvedDomainsNow() {
-  const domains = (store.config?.domains || []).filter(domain => domain.enabled)
-  const mappings = store.state?.mappings || {}
-  const statuses = store.state?.domainStatus || {}
-  return domains
-    .filter(domain => !mappings[domain.host] || /stale retained|unresolved/i.test(statuses[domain.host] || ''))
-    .map(domain => ({ host: domain.host, detail: statuses[domain.host] || '等待验证' }))
+  return (store.config?.domains || []).filter(domain => domain.enabled)
+    .map(domain => ({ host: domain.host, ...domainHealthStatus(domain) }))
+    .filter(item => item.kind !== 'ok')
 }
 
-// A run can report success while individual domains stay unresolved, and each
-// run record now carries that. Surface it on the dashboard instead of leaving it
-// only in the domain table, because an unresolved domain silently misses its
-// Hosts mapping.
 function unresolvedNotice() {
   if (hostsMaintenanceBlocked()) return ''
   const pending = unresolvedDomainsNow()
   if (!pending.length) return ''
-  const shown = pending.slice(0, 4)
+  const counts = statusCounts()
+  const attention = counts.failed + counts.paused
+  const order = { failed: 0, paused: 1, unverified: 2, queued: 3 }
+  const shown = pending.sort((a, b) => order[a.kind] - order[b.kind]).slice(0, 4)
   return `
-    <div class="alert warning">
-      ${icon('warning')}
+    <div class="alert ${attention ? 'warning' : 'info'}">
+      ${icon(attention ? 'warning' : 'clock')}
       <div>
-        <strong>${pending.length} 个已启用域名需要处理</strong>
-        ${shown.map(item => `<span class="alert-line"><code>${esc(item.host)}</code> · ${esc(item.detail)}</span>`).join('')}
-        ${pending.length > shown.length ? `<span class="alert-line">另有 ${pending.length - shown.length} 个，详见域名页</span>` : ''}
+        <strong>${domainStatusSummary(counts)}</strong>
+        ${shown.map(item => `<span class="alert-line">${esc(item.label)} · <code>${esc(item.host)}</code></span>`).join('')}
+        <button class="btn secondary small alert-action" data-nav="domains" data-domain-review>查看相关域名 ${icon('chevron')}</button>
       </div>
     </div>
   `
@@ -49,7 +45,7 @@ function renderDashboard() {
     ${store.state.hostsClearedAt && !store.config.autoApply ? `<div class="alert warning">${icon('info')}<div><strong>CFHost Hosts 规则已清空</strong><span>自动应用已关闭。下方保留的内部映射尚未写入 Hosts；点击“应用 Hosts”可重新应用。</span></div></div>` : ''}
     <div class="grid cols-4 stat-grid">
       ${statCard('运行状态', store.state.running ? jobLabel(store.state.currentJob) : '空闲', store.state.running ? '任务执行中' : '等待下一次计划任务', 'activity', store.state.running ? '' : 'success', false)}
-      ${statCard('受管域名', counts.total, hostsMaintenanceBlocked() ? `${counts.unverified} 个状态待确认` : `${counts.ok} 正常 · ${counts.failed} 待处理${counts.unverified ? ` · ${counts.unverified} 直连待确认` : ''}`, 'globe', 'info', true)}
+      ${statCard('受管域名', counts.total, hostsMaintenanceBlocked() ? `${counts.unverified} 个状态待确认` : domainStatusSummary(counts, true), 'globe', 'info', true)}
       ${statCard('候选 IP', candidate.count, candidate.count ? `最低延迟 ${candidate.bestDelay.toFixed(1)} ms` : '尚未执行测速', 'network', '', true)}
       ${statCard('当前映射', mapped, store.state.lastOptimize ? `最近优化 ${fmtTime(store.state.lastOptimize, true)}` : '尚未完成完整优化', 'host', 'warning', true)}
     </div>
@@ -115,17 +111,14 @@ function renderHealthRows() {
   const domains = (store.config.domains || []).filter(domain => domain.enabled)
   if (!domains.length) return emptyState('没有启用的域名')
   const mappings = store.state.mappings || {}
-  const statuses = store.state.domainStatus || {}
   return domains.slice(0, 8).map(domain => {
-    const status = statuses[domain.host] || ''
-    const retained = trackerMappingRetained(status)
-    const ok = !hostsMaintenanceBlocked() && !!mappings[domain.host] && !retained && !/stale retained|unresolved/i.test(status) && !maintenancePauseFor(domain.host)
-    const detail = hostsMaintenanceBlocked() ? '维护暂停，当前状态待确认；保留已有映射' : retained ? 'Transmission 回报成功，CFHost 直连待确认，保留映射' : status || (ok ? '映射可用' : '等待验证')
+    const { kind, label, tone } = domainHealthStatus(domain)
+    const detail = label === '直连待确认' ? 'Transmission 回报成功，CFHost 直连待确认，保留映射' : kind === 'ok' ? '映射可用' : label
     return `
       <div class="health-row">
-        <span class="health-icon" style="color:${ok ? 'var(--success-ink)' : 'var(--warning-ink)'}">${icon(domain.class === 'follow' ? 'sync' : domain.mode === 'tracker' ? 'activity' : 'globe')}</span>
+        <span class="health-icon" style="color:var(--${tone}-ink)">${icon(domain.class === 'follow' ? 'sync' : domain.mode === 'tracker' ? 'activity' : 'globe')}</span>
         <div class="health-copy"><strong>${esc(domain.host)}</strong><small>${esc(detail)}</small></div>
-        <span class="chip ${ok ? 'success' : 'warning'}"><span class="dot"></span>${mappings[domain.host] ? esc(mappings[domain.host]) : '未映射'}</span>
+        <span class="chip ${tone}"><span class="dot"></span>${mappings[domain.host] ? esc(mappings[domain.host]) : '未映射'}</span>
       </div>
     `
   }).join('')
@@ -360,7 +353,7 @@ function filteredDomains() {
     .filter(({ domain }) => {
       if (store.domainFilter === 'tracker' && (domain.mode !== 'tracker' || domain.class === 'follow')) return false
       if (store.domainFilter === 'enabled' && !domain.enabled) return false
-      if (store.domainFilter === 'failed' && !hostsMaintenanceBlocked() && store.state.mappings?.[domain.host] && !trackerMappingRetained(store.state.domainStatus?.[domain.host]) && !/stale retained|unresolved/i.test(store.state.domainStatus?.[domain.host] || '') && !maintenancePauseFor(domain.host)) return false
+      if (store.domainFilter === 'failed' && (!domain.enabled || domainHealthStatus(domain).kind === 'ok')) return false
       if (!query) return true
       return [domain.host, domain.follow, domain.class, domain.mode].some(value => String(value || '').toLowerCase().includes(query))
     })
@@ -386,10 +379,7 @@ function domainRowsHTML(domains, filtered) {
     const httpProbe = httpProbeMeta(domain)
     const maintaining = !!store.state?.running && store.state.currentJob === 'maintain' && store.state.currentDomain === domain.host
     const expanded = store.expandedDomainHost === domain.host
-    const retained = trackerMappingRetained(statuses[domain.host])
-    const needsAttention = hostsMaintenanceBlocked() || /stale retained|unresolved/i.test(statuses[domain.host] || '')
-    const healthLabel = !domain.enabled ? '停用' : paused ? '维护已暂停' : hostsMaintenanceBlocked() ? '状态待确认' : retained ? '直连待确认' : needsAttention ? '待处理' : ip ? '正常' : '待处理'
-    const healthVariant = !domain.enabled ? '' : paused || needsAttention || retained ? 'warning' : ip ? 'success' : 'warning'
+    const { label: healthLabel, tone: healthVariant } = domainHealthStatus(domain)
     const modeLabel = domain.class === 'follow' ? 'MAP' : domain.mode === 'tracker' ? 'TRK' : 'HTTP'
     const classLabel = domain.class === 'bandwidth' ? 'BW' : domain.class === 'normal' ? '普通' : domain.class === 'follow' ? '跟随' : 'LAT'
     const classVariant = domain.class === 'bandwidth' ? 'success' : domain.class === 'normal' ? 'warning' : domain.class === 'follow' ? 'primary' : 'info'
@@ -418,7 +408,7 @@ function domainRowsHTML(domains, filtered) {
         ]
 
     return `
-      <tr class="domain-main-row ${expanded ? 'is-expanded' : ''}">
+      <tr id="domain-row-${realIndex}" class="domain-main-row ${expanded ? 'is-expanded' : ''}">
         <td class="domain-primary-cell">
           <button class="domain-expand-button" data-domain-expand="${realIndex}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? '收起详情' : '展开详情'}">
             <span class="domain-host-text" title="${esc(domain.host)}">${esc(domain.host)}</span>
@@ -449,7 +439,7 @@ function domainRowsHTML(domains, filtered) {
         </td>
       </tr>
       ${expanded ? `
-        <tr class="domain-detail-row">
+        <tr id="domain-detail-${realIndex}" class="domain-detail-row">
           <td colspan="5">
             <div class="domain-detail-panel">
               <div class="domain-detail-grid">
@@ -473,7 +463,7 @@ function domainRowsHTML(domains, filtered) {
         </tr>
       ` : ''}
     `
-  }).join('') : '<tr><td colspan="5" class="table-empty">没有符合条件的域名</td></tr>'
+  }).join('') : '<tr id="domain-empty"><td colspan="5" class="table-empty">没有符合条件的域名</td></tr>'
 }
 
 // Patch only the result region. Re-rendering the whole page would replace the
@@ -482,9 +472,44 @@ function updateDomainResults() {
   const { domains, filtered } = filteredDomains()
   const rows = $('#domain-rows')
   if (rows) {
-    const focusedDomain = document.activeElement?.dataset.domainExpand
-    rows.innerHTML = domainRowsHTML(domains, filtered)
-    if (focusedDomain !== undefined) rows.querySelector(`[data-domain-expand="${Number(focusedDomain)}"]`)?.focus({ preventScroll: true })
+    const active = document.activeElement
+    const focusedRow = rows.contains(active) ? active.closest('.domain-main-row') : null
+    const focusedAction = focusedRow && Object.keys(active.dataset).find(key => key.endsWith('Domain') || key === 'domainExpand')
+    const template = document.createElement('template')
+    template.innerHTML = domainRowsHTML(domains, filtered)
+    const existing = new Map([...rows.children].map(row => [row.id, row]))
+    let position = rows.firstElementChild
+    for (const nextRow of [...template.content.children]) {
+      const row = existing.get(nextRow.id) || nextRow
+      if (row !== nextRow) {
+        existing.delete(row.id)
+        row.className = nextRow.className
+        for (const [index, cell] of [...row.cells].entries()) {
+          const nextCell = nextRow.cells[index]
+          if (cell.outerHTML === nextCell.outerHTML) continue
+          const toggle = cell.querySelector('.domain-expand-button')
+          const panel = cell.querySelector('.domain-detail-panel')
+          if (toggle) {
+            const nextToggle = nextCell.querySelector('.domain-expand-button')
+            toggle.setAttribute('aria-expanded', nextToggle.getAttribute('aria-expanded'))
+            toggle.title = nextToggle.title
+          } else if (panel) {
+            const nextPanel = nextCell.querySelector('.domain-detail-panel')
+            if (panel.innerHTML !== nextPanel.innerHTML) panel.innerHTML = nextPanel.innerHTML
+          } else {
+            cell.replaceWith(nextCell.cloneNode(true))
+          }
+        }
+      }
+      if (row !== position) rows.insertBefore(row, position)
+      position = row.nextElementSibling
+    }
+    for (const row of existing.values()) row.remove()
+    if (focusedRow && document.activeElement !== active) {
+      const target = [...focusedRow.querySelectorAll('button:not(:disabled)')].find(button => focusedAction && focusedAction in button.dataset)
+      const fallback = focusedRow.querySelector('.domain-expand-button')
+      ;(focusedRow.isConnected ? target || fallback : $('#domain-search'))?.focus({ preventScroll: true })
+    }
   }
   const count = $('#domain-count')
   if (count) count.textContent = `${filtered.length} / ${domains.length}`
@@ -499,7 +524,7 @@ function renderDomains() {
       <div class="card-body">
         <div class="toolbar domain-toolbar">
           <div class="search-field">${icon('search')}<input id="domain-search" type="search" value="${esc(store.domainQuery)}" aria-label="搜索域名、策略或跟随目标" placeholder="搜索域名、策略或跟随目标"></div>
-          ${segmentedControl('域名筛选', 'domain-filter', store.domainFilter, [['all', '全部'], ['tracker', 'Tracker'], ['enabled', '已启用'], ['failed', '待处理']])}
+          ${segmentedControl('域名筛选', 'domain-filter', store.domainFilter, [['all', '全部'], ['tracker', 'Tracker'], ['enabled', '已启用'], ['failed', '需关注']])}
           <span class="toolbar-spacer"></span>
           <span id="domain-count" class="chip info">${filtered.length} / ${domains.length}</span>
         </div>

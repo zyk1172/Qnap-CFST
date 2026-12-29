@@ -36,22 +36,23 @@
           <img class="brand-mark" src="/assets/cfhost-logo.svg" alt="" aria-hidden="true" width="36" height="36">
           <span class="brand-copy"><strong>CFHOST</strong><small>Cloudflare Manager</small></span>
         </button>
+        <button class="icon-button mobile-menu" data-action="close-sidebar" aria-label="关闭导航"><span data-icon="close"></span></button>
       </div>
       <nav id="nav-groups" class="nav-groups"></nav>
       <div class="sidebar-footer">
         <div class="sidebar-runtime">
           <span id="sidebar-status-dot" class="status-dot"></span>
-          <span class="sidebar-runtime-copy">
+          <div class="sidebar-runtime-copy">
             <strong id="sidebar-status">正在连接</strong>
-            <small id="sidebar-subtitle" class="sidebar-subtitle"><span class="sidebar-subtitle-track"><span id="sidebar-subtitle-text">CFHost Service</span><span id="sidebar-subtitle-copy" aria-hidden="true"></span></span></small>
-            <span id="sidebar-progress-track" class="sidebar-progress-track" aria-hidden="true"><i id="sidebar-progress-fill"></i></span>
-          </span>
+            <small id="sidebar-subtitle" class="sidebar-subtitle">CFHost Service</small>
+            <span id="sidebar-progress-track" class="sidebar-progress-track" role="progressbar" aria-label="当前维护任务进度" aria-hidden="true" aria-valuenow="0"><i id="sidebar-progress-fill"></i></span>
+          </div>
         </div>
         <button class="icon-button" data-action="open-appearance" aria-label="外观设置" aria-controls="appearance-popover" aria-expanded="false"><span data-icon="palette"></span></button>
       </div>
     </aside>
 
-    <button id="sidebar-scrim" class="sidebar-scrim" data-action="close-sidebar" aria-label="关闭导航"></button>
+    <button id="sidebar-scrim" class="sidebar-scrim" data-action="close-sidebar" aria-label="关闭导航" tabindex="-1" aria-hidden="true"></button>
 
     <div class="workspace">
       <header id="topbar" class="topbar">
@@ -72,10 +73,17 @@
           </div>
           <div id="topbar-service" class="service-pill"><span class="status-dot"></span><span>连接中</span></div>
         </div>
-        <div id="job-progress" class="job-progress"><i></i></div>
+        <div id="job-progress" class="job-progress" aria-hidden="true"><i></i></div>
       </header>
 
-      <main id="page-host" class="page-host" tabindex="-1"></main>
+      <main id="page-host" class="page-host" tabindex="-1">
+        <div role="status" aria-atomic="true">
+          <div id="connection-notice" class="alert warning" hidden>
+            <span data-icon="warning"></span><div><strong>连接失败</strong><span id="connection-detail"></span></div>
+          </div>
+        </div>
+        <div id="page-content"></div>
+      </main>
     </div>
   </div>
 
@@ -83,10 +91,11 @@
     <div class="command-panel" role="dialog" aria-modal="true" aria-label="搜索与快捷操作">
       <div class="command-input-wrap">
         <span data-icon="search"></span>
-        <input id="command-input" type="search" aria-label="搜索页面、域名或操作" autocomplete="off" placeholder="搜索页面、域名或操作…">
-        <kbd>ESC</kbd>
+        <input id="command-input" type="search" role="combobox" aria-controls="command-results" aria-expanded="false" aria-autocomplete="list" aria-label="搜索页面、域名或操作" autocomplete="off" placeholder="搜索页面、域名或操作…">
+        <button class="icon-button" data-action="close-command" aria-label="关闭快捷面板"><span data-icon="close"></span></button>
       </div>
-      <div id="command-results" class="command-results"></div>
+      <div id="command-results" class="command-results" role="listbox" aria-label="搜索结果"></div>
+      <div id="command-empty" class="empty-state" role="status" hidden>没有匹配结果</div>
     </div>
   </div>
 

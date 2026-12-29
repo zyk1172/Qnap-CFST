@@ -236,6 +236,80 @@ test('paused logs ignore new live log lines', () => {
   assert.equal(pageRefreshSignature('logs'), before)
 })
 
+test('copy logs uses the current search and paused snapshot', async () => {
+  const f = fixture()
+  vm.runInContext(readFileSync(join(__dirname, 'web/js/candidates-ops-logs.js'), 'utf8'), f.context)
+  const copies = []
+  f.context.navigator = { clipboard: { writeText: async text => copies.push(text) } }
+  f.context.toast = () => {}
+  f.store.logPaused = true
+  f.store.logQuery = 'Tracker'
+  f.store.frozenLogs = ['tracker verified', 'CFST candidate']
+  f.store.state.logs = [...f.store.frozenLogs, 'tracker detail from after pause']
+  await f.handleClick({ target: { closest: selector => selector === '[data-action]' ? { dataset: { action: 'copy-logs' } } : null } })
+  assert.deepEqual(copies, ['tracker verified'])
+})
+
+test('overview and domain filters distinguish queued checks from failures and disabled domains', () => {
+  const f = fixture()
+  vm.runInContext(readFileSync(join(__dirname, 'web/js/dashboard-domains.js'), 'utf8'), f.context)
+  f.store.config.domains = [
+    { host: 'queued.example', enabled: true },
+    { host: 'failed.example', enabled: true },
+    { host: 'disabled.example', enabled: false },
+  ]
+  f.store.state.mappings = { 'queued.example': '104.16.0.1' }
+  f.store.state.domainStatus = { 'queued.example': 'unresolved · verification deferred · continuation pending' }
+  f.store.state.automaticRepair = { pending: { 'queued.example': {} } }
+  f.store.domainFilter = 'failed'
+  assert.equal(vm.runInContext('statusCounts().queued', f.context), 1)
+  assert.equal(vm.runInContext('statusCounts().failed', f.context), 1)
+  const output = vm.runInContext('unresolvedNotice()', f.context)
+  assert.match(output, /等待验证续跑/)
+  assert.doesNotMatch(output, /verification deferred|disabled\.example/)
+  assert.equal(vm.runInContext('filteredDomains().filtered.map(domain => domain.host).join(",")', f.context), 'queued.example,failed.example')
+})
+
+test('configuration and status reads time out during startup and manual refresh', async () => {
+  const f = fixture()
+  const timeouts = []
+  const requests = []
+  f.context.setTimeout = callback => { timeouts.push(callback); return timeouts.length }
+  f.context.clearTimeout = () => {}
+  f.context.api = (path, { signal }) => new Promise((_, reject) => {
+    requests.push(path)
+    signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+  })
+  const load = vm.runInContext('loadAll()', f.context)
+  assert.deepEqual(requests, ['/api/config', '/api/status'])
+  timeouts.forEach(expire => expire())
+  await assert.rejects(load, /请求超时/)
+  assert.equal(f.store.state.logs.length, 0)
+})
+
+test('command selection keeps the accessible option in view', () => {
+  const f = fixture()
+  const inputAttrs = new Map([['aria-expanded', 'true'], ['aria-activedescendant', 'command-option-0']])
+  const input = {
+    getAttribute: key => inputAttrs.get(key),
+    setAttribute: (key, value) => inputAttrs.set(key, value),
+  }
+  const selection = ['true', 'false']
+  let scrolled = false
+  const options = selection.map((_, index) => ({
+    id: `command-option-${index}`,
+    setAttribute: (key, value) => { if (key === 'aria-selected') selection[index] = value },
+    scrollIntoView: ({ block }) => { scrolled = block === 'nearest' },
+  }))
+  f.context.document.querySelector = () => input
+  f.context.document.getElementById = id => options.find(option => option.id === id)
+  f.store.commandItems = [{ label: '概览' }, { label: '域名' }]
+  vm.runInContext('selectCommand(1)', f.context)
+  assert.deepEqual(selection, ['false', 'true'])
+  assert.equal(inputAttrs.get('aria-activedescendant'), 'command-option-1')
+  assert.equal(scrolled, true)
+})
+
 test('concurrent status polls share one request and recover after a failure', async () => {
   const f = fixture()
   const pending = deferred()

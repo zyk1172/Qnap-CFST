@@ -82,16 +82,37 @@ function renderCommands(query = '') {
     ;(result[item.type] ||= []).push({ ...item, index })
     return result
   }, {})
-  $('#command-results').innerHTML = all.length ? Object.entries(grouped).map(([group, items]) => `
-    <div class="command-group-label">${esc(group)}</div>
+  const results = $('#command-results')
+  results.innerHTML = Object.entries(grouped).map(([group, items]) => `
+    <div role="group" aria-label="${esc(group)}">
+    <div class="command-group-label" aria-hidden="true">${esc(group)}</div>
     ${items.map(item => `
-      <button class="command-item ${item.index === store.commandIndex ? 'is-selected' : ''}" data-command-index="${item.index}">
+      <div class="command-item" role="option" id="command-option-${item.index}" data-command-index="${item.index}" aria-selected="false">
         <span class="command-item-icon">${icon(item.icon)}</span>
         <span class="command-item-copy"><strong>${esc(item.label)}</strong><small>${esc(item.description)}</small></span>
-        ${icon('chevron')}
-      </button>
+        ${icon('chevron', 'command-item-chevron')}
+      </div>
     `).join('')}
-  `).join('') : emptyState('没有匹配结果')
+    </div>
+  `).join('')
+  $('#command-empty').hidden = !!all.length
+  results.scrollTop = 0
+  selectCommand(store.commandIndex)
+}
+
+function selectCommand(index) {
+  const input = $('#command-input')
+  const previous = document.getElementById(input.getAttribute('aria-activedescendant'))
+  previous?.setAttribute('aria-selected', 'false')
+  store.commandIndex = Math.max(0, Math.min(index, store.commandItems.length - 1))
+  const selected = document.getElementById(`command-option-${store.commandIndex}`)
+  if (selected) {
+    selected.setAttribute('aria-selected', 'true')
+    input.setAttribute('aria-activedescendant', selected.id)
+    if (input.getAttribute('aria-expanded') === 'true') selected.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  } else {
+    input.removeAttribute('aria-activedescendant')
+  }
 }
 
 const overlayOpeners = new WeakMap()
@@ -120,15 +141,18 @@ function setOverlayOpen(overlay, open, initialFocus) {
 }
 
 function openCommand() {
+  closeSidebar()
   closeAppearance()
   const input = $('#command-input')
   input.value = ''
   store.commandIndex = 0
   renderCommands()
+  input.setAttribute('aria-expanded', 'true')
   setOverlayOpen($('#command-overlay'), true, input)
 }
 
 function closeCommand() {
+  $('#command-input').setAttribute('aria-expanded', 'false')
   setOverlayOpen($('#command-overlay'), false)
 }
 
@@ -372,15 +396,19 @@ async function loadTrackerRuntime(domain) {
     return
   }
 
-  store.trackerRuntime[host] = { loading: true, error: '', data: null }
+  const request = { loading: true, error: '', data: null }
+  store.trackerRuntime[host] = request
   updateDomainResults()
   try {
-    const data = await api(`/api/tracker-runtime?host=${encodeURIComponent(host)}`)
-    store.trackerRuntime[host] = { loading: false, error: '', data }
+    request.data = await readAPI(`/api/tracker-runtime?host=${encodeURIComponent(host)}`)
   } catch (error) {
-    store.trackerRuntime[host] = { loading: false, error: error.message || '读取 Transmission 状态失败', data: null }
+    request.error = error.message || '读取 Transmission 状态失败'
   }
-  if (store.page === 'domains' && store.expandedDomainHost === host) updateDomainResults()
+  request.loading = false
+  if (store.trackerRuntime[host] === request && store.page === 'domains' && store.expandedDomainHost === host) {
+    const panel = $('.domain-detail-panel .tracker-runtime-panel')
+    if (panel) panel.outerHTML = trackerRuntimePanel(domain)
+  }
 }
 
 async function maintainDomain(index) {
@@ -512,19 +540,30 @@ function toast(title, message = '', type = '') {
   }, type === 'error' ? 5200 : 3200)
 }
 
+const mobileSidebar = matchMedia('(max-width: 960px)')
+
 function openSidebar() {
+  closeAppearance()
+  const sidebar = $('#sidebar')
   document.documentElement.classList.add('sidebar-open')
+  sidebar.setAttribute('role', 'dialog')
+  sidebar.setAttribute('aria-modal', 'true')
   $('[data-action="open-sidebar"]')?.setAttribute('aria-expanded', 'true')
+  $('.workspace').inert = true
   $('.nav-item.is-active')?.focus({ preventScroll: true })
 }
 
 function closeSidebar() {
   const root = document.documentElement
   if (!root.classList.contains('sidebar-open')) return
+  const sidebar = $('#sidebar')
   const trigger = $('[data-action="open-sidebar"]')
-  if ($('#sidebar').contains(document.activeElement)) trigger?.focus({ preventScroll: true })
+  $('.workspace').inert = false
   root.classList.remove('sidebar-open')
+  sidebar.removeAttribute('role')
+  sidebar.removeAttribute('aria-modal')
   trigger?.setAttribute('aria-expanded', 'false')
+  if (mobileSidebar.matches) trigger?.focus({ preventScroll: true })
 }
 
 function updateSettingsNav() {
